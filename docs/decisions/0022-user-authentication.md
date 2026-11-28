@@ -40,7 +40,8 @@ with admin pre-approval (D10). Foundation Exception FE-5 adds the matching `user
   off, behaviour is unchanged. The shared basic-auth password (`ADMIN_PASSWORD`) stays as a
   break-glass fallback until M-U4 removes it.
 - **Configuration (names only).** `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`,
-  `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `ADMIN_EMAIL`, `AUTH_ENABLED`. Until the owner creates
+  `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `ADMIN_EMAIL`, `ALLOWED_EMAILS`, `AUTH_ENABLED`.
+  `ALLOWED_EMAILS` is a required comma-separated strict allowlist when auth is enabled. Until the owner creates
   the Google OAuth client, previews and tests use a test client or mocked Google profiles.
 
 ## Consequences

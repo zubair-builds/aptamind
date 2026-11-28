@@ -33,7 +33,12 @@ export function createAuth(opts: {
     (ready ??= (async () => {
       await ensureIdentityCollections(db);
       await ensureDefaultWorkspace(db);
-      return new UsersService({ db, client: opts.client, adminEmail: cfg.adminEmail });
+      return new UsersService({
+        db,
+        client: opts.client,
+        adminEmail: cfg.adminEmail,
+        allowedEmails: cfg.allowedEmails,
+      });
     })());
   const hooks = createAuthHooks(users);
 

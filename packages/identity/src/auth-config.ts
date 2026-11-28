@@ -1,4 +1,5 @@
 import { envSchema } from '@aptamind/config';
+import { z } from 'zod';
 
 /**
  * Auth env (ADR-0022, FE-7), validated through the shared `packages/config` schema. Fails closed:
@@ -15,6 +16,7 @@ const authEnvSchema = envSchema.pick({
   BETTER_AUTH_SECRET: true,
   BETTER_AUTH_URL: true,
   ADMIN_EMAIL: true,
+  ALLOWED_EMAILS: true,
 });
 
 export interface AuthConfig {
@@ -27,6 +29,7 @@ export interface AuthConfig {
   secret: string;
   baseURL: string;
   adminEmail?: string;
+  allowedEmails: readonly string[];
 }
 
 export class AuthConfigError extends Error {
@@ -59,6 +62,23 @@ export function loadAuthConfig(
   const missing: string[] = REQUIRED.filter((k) => !e[k]);
   if ((opts.requireMongoUri ?? true) && !env.MONGODB_URI?.trim()) missing.push('MONGODB_URI');
   if (missing.length) throw new AuthConfigError(missing.map((k) => `${k} is required`));
+  const allowedEmails = parseAllowedEmails(e.ALLOWED_EMAILS);
+  if (e.ALLOWED_EMAILS?.trim()) {
+    const entries = e.ALLOWED_EMAILS.split(',')
+      .map((email) => email.trim())
+      .filter(Boolean);
+    const validEntries = entries.filter((email) => z.email().safeParse(email).success);
+    if (validEntries.length !== entries.length)
+      throw new AuthConfigError(['ALLOWED_EMAILS contains an invalid email']);
+  }
+  if (e.AUTH_ENABLED && allowedEmails.length === 0) throw new AuthConfigError(['ALLOWED_EMAILS is required']);
+  if (
+    e.ADMIN_EMAIL &&
+    allowedEmails.length > 0 &&
+    !allowedEmails.includes(e.ADMIN_EMAIL.trim().toLowerCase())
+  ) {
+    throw new AuthConfigError(['ADMIN_EMAIL must be included in ALLOWED_EMAILS']);
+  }
   return {
     enabled: e.AUTH_ENABLED,
     nodeEnv: e.NODE_ENV,
@@ -69,7 +89,21 @@ export function loadAuthConfig(
     secret: e.BETTER_AUTH_SECRET!,
     baseURL: e.BETTER_AUTH_URL!,
     adminEmail: e.ADMIN_EMAIL,
+    allowedEmails,
   };
+}
+
+export function parseAllowedEmails(value: string | undefined): string[] {
+  if (!value?.trim()) return [];
+  const emails = value
+    .split(',')
+    .map((email) => email.trim().toLowerCase())
+    .filter(Boolean);
+  const valid = new Set<string>();
+  for (const email of emails) {
+    if (z.email().safeParse(email).success) valid.add(email);
+  }
+  return [...valid];
 }
 
 /** Startup check: when `AUTH_ENABLED` is on, throws unless the auth env is complete. */

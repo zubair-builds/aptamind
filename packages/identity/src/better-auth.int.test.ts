@@ -124,6 +124,7 @@ describe('fail-closed auth config', () => {
     BETTER_AUTH_URL: 'http://127.0.0.1:3000',
     GOOGLE_CLIENT_ID: 'test-client',
     GOOGLE_CLIENT_SECRET: 'test-secret',
+    ALLOWED_EMAILS: 'owner@example.com',
   };
   it('throws at startup when AUTH_ENABLED is on and any required value is missing', () => {
     for (const k of [
@@ -141,6 +142,12 @@ describe('fail-closed auth config', () => {
   it('does nothing when AUTH_ENABLED is off', () => {
     expect(() => assertAuthConfigAtStartup({ AUTH_ENABLED: 'false' })).not.toThrow();
     expect(() => assertAuthConfigAtStartup({})).not.toThrow();
+  });
+  it('requires a valid allowlist when auth is enabled', () => {
+    expect(() => loadAuthConfig({ ...full, ALLOWED_EMAILS: 'owner@example.com,bad' })).toThrow(
+      'ALLOWED_EMAILS',
+    );
+    expect(() => loadAuthConfig({ ...full, ALLOWED_EMAILS: '' })).toThrow('ALLOWED_EMAILS');
   });
   it('createAuth refuses an incomplete env instead of using empty fallbacks', () => {
     expect(() => createAuth({ client, dbName, env: { ...full, GOOGLE_CLIENT_SECRET: undefined } })).toThrow(

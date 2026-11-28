@@ -92,6 +92,7 @@ export const envSchema = z.object({
   BETTER_AUTH_SECRET: z.preprocess(blankAsUnset, z.string().min(32).optional()),
   BETTER_AUTH_URL: z.preprocess(blankAsUnset, z.url({ protocol: /^https?$/ }).optional()),
   ADMIN_EMAIL: z.preprocess(blankAsUnset, z.email().optional()),
+  ALLOWED_EMAILS: z.preprocess(blankAsUnset, z.string().optional()),
 });
 
 export type Env = z.infer<typeof envSchema>;
