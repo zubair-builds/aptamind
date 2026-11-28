@@ -210,9 +210,10 @@ export default function WorkflowCanvas() {
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, '.')
         .replace(/^\.+|\.+$/g, '')
-        .replace(/\.{2,}/g, '.') || 'canvas.workflow';
+        .replace(/\.{2,}/g, '.') || 'workflow';
     return {
-      key: key.length >= 3 ? key : `canvas.${key}`,
+      // The server only accepts `canvas.*` keys (ADR-0024).
+      key: `canvas.${key}`,
       title: workflowName,
       description:
         'Created via visual canvas. Sources may be MCP, HTTP, CSV, browser, file, registry, or other.',

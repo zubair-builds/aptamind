@@ -457,13 +457,15 @@ workstreams:
       - {
           id: PR-0,
           title: 'ADR-0024 canvas authoring policy + docs',
-          status: in_progress,
-          branch: docs/canvas-authoring-adr,
+          status: merged,
+          pr: 41,
+          merge_sha: 04becd5,
         }
       - {
           id: PR-1,
           title: 'Server gate, dry-run validation, MCP canvas.* deny, CANVAS_AUTHORING_ENABLED',
-          status: planned,
+          status: in_progress,
+          branch: feat/canvas-validate-allowlist,
         }
       - { id: PR-2, title: 'Schema-driven inspectors; remove MCP Source from the palette', status: planned }
       - { id: PR-3, title: 'Input bindings, visible Start node, run input', status: planned }
