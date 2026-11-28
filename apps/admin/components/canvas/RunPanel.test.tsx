@@ -100,4 +100,15 @@ describe('RunPanel', () => {
     render(<RunPanel {...base} view={view({ pollError: 'down' })} />);
     expect(screen.getByText(/Couldn't refresh the run status/).getAttribute('role')).toBe('status');
   });
+
+  it('says that checking stopped, with the reason', () => {
+    render(
+      <RunPanel
+        {...base}
+        view={view({ gaveUp: true, pollError: "This run can't be found any more. Stopped checking it." })}
+      />,
+    );
+    expect(screen.getByText(/Stopped checking it/).getAttribute('role')).toBe('status');
+    expect(screen.queryByText(/Trying again/)).toBeNull();
+  });
 });

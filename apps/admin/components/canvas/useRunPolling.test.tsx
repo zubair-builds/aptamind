@@ -55,7 +55,7 @@ describe('useRunPolling', () => {
     await act(async () => {});
     expect(result.current?.pollError).toBeTruthy();
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(1600);
+      await vi.advanceTimersByTimeAsync(3100);
     });
     expect(result.current?.pollError).toBeUndefined();
     expect(result.current?.state).toBe('RUNNING');
@@ -94,5 +94,18 @@ describe('useRunPolling', () => {
       await vi.advanceTimersByTimeAsync(1600);
     });
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('stops after a few 404s and says so, instead of polling forever', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: false, status: 404, json: async () => ({}) });
+    vi.stubGlobal('fetch', fetchMock);
+    const { result } = renderHook(() => useRunPolling(start));
+    await act(async () => {});
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(result.current?.gaveUp).toBe(true);
+    expect(result.current?.pollError).toMatch(/can't be found any more/);
   });
 });

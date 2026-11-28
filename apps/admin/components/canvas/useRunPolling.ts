@@ -55,7 +55,7 @@ export function useRunPolling(start: RunStart | null): RunView | null {
       try {
         const res = await fetch(`/api/runs/${encodeURIComponent(runId!)}`, { signal: ctl.signal });
         if (stopped) return;
-        if (!res.ok) current = applyPollError(current, `Couldn't read the run (${res.status})`);
+        if (!res.ok) current = applyPollError(current, `Couldn't read the run (${res.status})`, res.status);
         else current = applyDetail(current, (await res.json()) as RunDetailLike, Date.now());
       } catch (e) {
         if (stopped || (e instanceof DOMException && e.name === 'AbortError')) return;

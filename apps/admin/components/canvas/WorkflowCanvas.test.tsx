@@ -583,7 +583,7 @@ describe('WorkflowCanvas Save & Run', () => {
     expect(posts('/api/workflows')).toHaveLength(1);
     const run = posts('/api/workflows/canvas.x/runs');
     expect(run).toHaveLength(1);
-    expect(JSON.parse(run[0]!.body ?? '{}')).toEqual({ input: {} });
+    expect(JSON.parse(run[0]!.body ?? '{}')).toEqual({ input: {}, version: 1 });
 
     const panel = screen.getByRole('region', { name: 'Run' });
     expect(
@@ -650,6 +650,7 @@ describe('WorkflowCanvas Save & Run', () => {
     await screen.findByText(/Run started\./);
     expect(JSON.parse(posts('/api/workflows/canvas.x/runs')[0]!.body ?? '{}')).toEqual({
       input: { limit: 7 },
+      version: 1,
     });
   });
 

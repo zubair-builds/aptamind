@@ -31,6 +31,10 @@ export interface RunView {
   polls: number;
   /** Set while the last poll failed; cleared by the next good one. */
   pollError?: string;
+  /** Polls that failed in a row. */
+  failures: number;
+  /** Set when polling stopped because the run stayed unreadable. */
+  gaveUp?: boolean;
 }
 
 export function startView(runId: string, workflowKey: string, state: string, now: number): RunView {
@@ -44,6 +48,7 @@ export function startView(runId: string, workflowKey: string, state: string, now
     startedAt: now,
     lastProgressAt: now,
     polls: 0,
+    failures: 0,
   };
 }
 
@@ -68,19 +73,38 @@ export function applyDetail(prev: RunView, detail: RunDetailLike, now: number): 
     lastProgressAt: changed ? now : prev.lastProgressAt,
     polls: prev.polls + 1,
     pollError: undefined,
+    failures: 0,
   };
 }
 
-export const applyPollError = (prev: RunView, message: string): RunView => ({
-  ...prev,
-  polls: prev.polls + 1,
-  pollError: message,
-});
+/** How many reads in a row may fail before polling stops: a run that is not there is given up on sooner. */
+export const MAX_FAILURES = 8;
+export const MAX_NOT_FOUND = 3;
 
-/** Milliseconds until the next poll; null when the run is over. Slower once it has run for a while. */
+export function applyPollError(prev: RunView, message: string, status?: number): RunView {
+  const failures = prev.failures + 1;
+  const gaveUp = failures >= (status === 404 ? MAX_NOT_FOUND : MAX_FAILURES);
+  return {
+    ...prev,
+    polls: prev.polls + 1,
+    failures,
+    pollError: gaveUp
+      ? status === 404
+        ? "This run can't be found any more. Stopped checking it."
+        : `Couldn't read this run after ${failures} tries (${message}). Stopped checking it.`
+      : message,
+    gaveUp: gaveUp || undefined,
+  };
+}
+
+/**
+ * Milliseconds until the next poll; null when the run is over or polling gave up. Slower once it has run
+ * for a while, and slower again (up to 30 s) while reads keep failing.
+ */
 export function pollDelay(view: RunView): number | null {
-  if (isTerminalRun(view.state)) return null;
-  return view.polls < 10 ? 1500 : 4000;
+  if (isTerminalRun(view.state) || view.gaveUp) return null;
+  const base = view.polls < 10 ? 1500 : 4000;
+  return view.failures === 0 ? base : Math.min(base * 2 ** view.failures, 30_000);
 }
 
 export const WORKER_HINT_AFTER_MS = 20_000;

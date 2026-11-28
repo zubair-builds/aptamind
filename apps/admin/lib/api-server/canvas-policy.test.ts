@@ -233,6 +233,16 @@ describe('scanSpec', () => {
           { scope: { allowedHosts: ['example.com', 'com'] } },
           { scope: { allowedHosts: ['com'] } },
           { scope: { allowedHosts: ['*.example.com'] } },
+          { scope: { allowedHosts: ['127.0.0.1'] } },
+          { scope: { allowedHosts: ['example.com', '10.0.0.5'] } },
+          { scope: { allowedHosts: ['169.254.169.254'] } },
+          { scope: { allowedHosts: ['127.1'] } },
+          { scope: { allowedHosts: ['0x7f.0.0.1'] } },
+          { scope: { allowedHosts: ['0177.0.0.1'] } },
+          { scope: { allowedHosts: ['[::1]'] } },
+          { scope: { allowedHosts: ['::1'] } },
+          { scope: { allowedHosts: ['2001:db8::1'] } },
+          { scope: { allowedHosts: ['::ffff:127.0.0.1'] } },
           { scope: { allowedHosts: ['example.com/path'] } },
           { scope: { allowedHosts: ['example.com:8080'] } },
           { scope: { allowedHosts: [42] } },
@@ -243,6 +253,17 @@ describe('scanSpec', () => {
         expect(scan([node('n', type, SCOPE)])).toEqual([]);
       },
     );
+
+    it('accepts names with digits that are not IP literals', () => {
+      for (const host of [
+        '1password.com',
+        'a1.example.com',
+        'api-2.example.co',
+        'example.com',
+        'x.123abc.org',
+      ])
+        expect(scan([node('n', 'core.http_request', { scope: { allowedHosts: [host] } })])).toEqual([]);
+    });
 
     it('also applies to a scoped capability used as a for_each body', () => {
       const bodyOf = (config?: Record<string, unknown>) =>

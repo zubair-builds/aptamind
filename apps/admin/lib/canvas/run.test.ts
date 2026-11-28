@@ -3,6 +3,8 @@ import {
   WORKER_HINT_AFTER_MS,
   applyDetail,
   applyPollError,
+  MAX_FAILURES,
+  MAX_NOT_FOUND,
   buildRunInput,
   isTerminalRun,
   needsWorkerHint,
@@ -72,6 +74,38 @@ describe('run view', () => {
     const bad = applyPollError(startView('r', 'k', 'PENDING', 0), 'Network error');
     expect(bad.pollError).toBe('Network error');
     expect(applyDetail(bad, detail('RUNNING'), 5).pollError).toBeUndefined();
+  });
+
+  it('backs off while reads keep failing, then gives up with a clear message', () => {
+    let v = startView('r', 'k', 'RUNNING', 0);
+    const delays: Array<number | null> = [];
+    for (let i = 0; i < MAX_FAILURES - 1; i += 1) {
+      v = applyPollError(v, 'Network error', 500);
+      delays.push(pollDelay(v));
+    }
+    expect(v.gaveUp).toBeUndefined();
+    expect(delays).toEqual([3000, 6000, 12000, 24000, 30000, 30000, 30000]);
+    v = applyPollError(v, 'Network error', 500);
+    expect(v.gaveUp).toBe(true);
+    expect(v.pollError).toMatch(/after 8 tries .* Stopped checking/);
+    expect(pollDelay(v)).toBeNull();
+  });
+
+  it('gives up sooner on a run that cannot be found', () => {
+    let v = startView('r', 'k', 'PENDING', 0);
+    for (let i = 0; i < MAX_NOT_FOUND - 1; i += 1) v = applyPollError(v, 'x', 404);
+    expect(v.gaveUp).toBeUndefined();
+    v = applyPollError(v, 'x', 404);
+    expect(v.gaveUp).toBe(true);
+    expect(v.pollError).toBe("This run can't be found any more. Stopped checking it.");
+    expect(pollDelay(v)).toBeNull();
+  });
+
+  it('a good read resets the failure count', () => {
+    let v = applyPollError(startView('r', 'k', 'PENDING', 0), 'x', 500);
+    v = applyDetail(v, detail('RUNNING'), 5);
+    expect(v.failures).toBe(0);
+    expect(pollDelay(v)).toBe(1500);
   });
 
   it('stops polling at a terminal state and slows down later', () => {
