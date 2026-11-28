@@ -63,6 +63,67 @@ describe('buildSpec', () => {
   });
 });
 
+describe('buildSpec with a Start node', () => {
+  const start = (runInput: CanvasNodeData['runInput']) => ({
+    id: 'start',
+    data: data({
+      label: 'Start',
+      capabilityType: 'core.manual_trigger',
+      config: {},
+      runInput,
+    }),
+  });
+  const step = (id: string) => ({
+    id,
+    data: data({ label: id, capabilityType: 'core.parse_csv', config: {} }),
+  });
+
+  it('emits Start first as core.manual_trigger bound to the run input, wired to every entry step', () => {
+    const spec = buildSpec(
+      'Flow',
+      [step('a'), step('b'), step('c'), start([{ name: 'url', type: 'string', required: true }])],
+      [{ source: 'a', target: 'c' }],
+    );
+    expect(spec.nodes[0]).toMatchObject({
+      id: 'start',
+      capability: { type: 'core.manual_trigger', version: 1 },
+      input: { payload: { $ref: 'run.input' } },
+    });
+    expect(spec.edges).toEqual([
+      { from: 'start', to: 'a' },
+      { from: 'start', to: 'b' },
+      { from: 'a', to: 'c' },
+    ]);
+    expect(spec.inputSchema).toEqual({
+      type: 'object',
+      properties: { url: { type: 'string' } },
+      required: ['url'],
+    });
+  });
+
+  it('has no input schema without named run inputs, and no Start edges without a Start node', () => {
+    expect(
+      buildSpec('F', [start([{ name: '  ', type: 'string', required: false }]), step('a')], []).inputSchema,
+    ).toBe(undefined);
+    expect(buildSpec('F', [step('a')], []).edges).toEqual([]);
+  });
+
+  it('emits a branch edge as when.branch', () => {
+    const spec = buildSpec(
+      'F',
+      [step('g'), step('y'), step('n')],
+      [
+        { source: 'g', target: 'y', data: { branch: 'true' } },
+        { source: 'g', target: 'n' },
+      ],
+    );
+    expect(spec.edges).toEqual([
+      { from: 'g', to: 'y', when: { branch: 'true' } },
+      { from: 'g', to: 'n' },
+    ]);
+  });
+});
+
 describe('banner', () => {
   it('is visible only for the graph it was about, so any edit clears it', () => {
     const s1 = specSignature(buildSpec('t', [{ id: 'a', data: data() }], []));

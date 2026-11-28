@@ -15,6 +15,7 @@ import type { CanvasIssue } from '@/lib/canvas/types';
 import { Button, IconButton } from '@/components/ui/Button';
 import { FieldIssues } from './FieldIssues';
 import s from './editors.module.css';
+import { useReportInvalid } from './validity';
 
 interface Keyed {
   uid: number;
@@ -34,6 +35,7 @@ function DefaultCell({
 }) {
   const [text, setText] = useState(() => jsonText(value));
   const [bad, setBad] = useState(false);
+  useReportInvalid(id, bad);
   return (
     <div className={s.cell}>
       <label htmlFor={id}>Default (JSON)</label>

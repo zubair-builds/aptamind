@@ -6,37 +6,72 @@ import { PALETTE_TYPES } from '@/lib/canvas/palette';
 import type { CanvasCapability } from '@/lib/canvas/types';
 
 // React Flow needs layout APIs happy-dom lacks; the graph state hooks are what the canvas uses.
+// What a test needs of the graph: the callbacks the canvas gave React Flow (connect, select).
+const flow: {
+  connect?: (c: { source: string; target: string }) => void;
+  changeEdges?: (changes: unknown[]) => void;
+  changeNodes?: (changes: unknown[]) => void;
+  edges: Array<{ id: string; source: string; target: string; data?: { branch?: string } }>;
+} = { edges: [] };
+
 vi.mock('@xyflow/react', () => {
-  const useNodesState = (initial: unknown[]) => {
-    const [v, set] = useState(initial);
-    return [v, set, () => undefined] as const;
+  type Change = { type: string; id: string; selected?: boolean };
+  const useGraphState = (initial: unknown[]) => {
+    const [v, set] = useState(initial as Array<{ id: string }>);
+    const onChange = (changes: Change[]) =>
+      set((cur) =>
+        cur.flatMap((x) => {
+          const mine = changes.filter((c) => c.id === x.id);
+          if (mine.some((c) => c.type === 'remove')) return [];
+          const sel = mine.find((c) => c.type === 'select');
+          return [sel ? { ...x, selected: sel.selected } : x];
+        }),
+      );
+    return [v, set, onChange] as const;
   };
   return {
     ReactFlow: ({
       nodes,
+      edges,
+      onConnect,
+      onEdgesChange,
+      onNodesChange,
       children,
     }: {
-      nodes: Array<{ id: string; data: { label: string } }>;
+      nodes: Array<{ id: string; type?: string; data: { label: string } }>;
+      edges: typeof flow.edges;
+      onConnect: typeof flow.connect;
+      onEdgesChange: typeof flow.changeEdges;
+      onNodesChange: typeof flow.changeNodes;
       children?: ReactNode;
-    }) => (
-      <div data-testid="flow">
-        {nodes.map((n) => (
-          <div key={n.id} data-node={n.id}>
-            {n.data.label}
-          </div>
-        ))}
-        {children}
-      </div>
-    ),
+    }) => {
+      flow.connect = onConnect;
+      flow.changeEdges = onEdgesChange;
+      flow.changeNodes = onNodesChange;
+      flow.edges = edges;
+      return (
+        <div data-testid="flow">
+          {nodes.map((n) => (
+            <div key={n.id} data-node={n.id} data-type={n.type}>
+              {n.data.label}
+            </div>
+          ))}
+          {children}
+        </div>
+      );
+    },
     Background: () => null,
     MiniMap: () => null,
     Controls: () => null,
     Handle: () => null,
     BackgroundVariant: { Dots: 'dots' },
     Position: { Left: 'left', Right: 'right' },
-    addEdge: (c: unknown, eds: unknown[]) => [...eds, c],
-    useNodesState,
-    useEdgesState: useNodesState,
+    addEdge: (c: { source: string; target: string }, eds: unknown[]) => [
+      ...eds,
+      { id: `${c.source}->${c.target}`, ...c },
+    ],
+    useNodesState: useGraphState,
+    useEdgesState: useGraphState,
   };
 });
 vi.mock('@xyflow/react/dist/style.css', () => ({}));
@@ -48,6 +83,7 @@ const cap = (
   title: string,
   stage: CanvasCapability['stage'],
   configSchema = {},
+  io: { inputSchema?: object; outputSchema?: object } = {},
 ): CanvasCapability => ({
   type,
   version: 1,
@@ -60,6 +96,7 @@ const cap = (
   configSchema,
   inputSchema: {},
   outputSchema: {},
+  ...io,
 });
 
 const CAPS = [
@@ -69,12 +106,34 @@ const CAPS = [
       scope: { type: 'object', properties: { allowedHosts: { type: 'array', items: { type: 'string' } } } },
     },
   }),
-  cap('core.parse_csv', 'Parse CSV', 'understand'),
-  cap('core.map_fields', 'Map Fields', 'enrich', {
-    type: 'object',
-    properties: { mapping: { type: 'object', additionalProperties: { type: 'string' } } },
-    required: ['mapping'],
-  }),
+  cap(
+    'core.parse_csv',
+    'Parse CSV',
+    'understand',
+    {},
+    {
+      inputSchema: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] },
+      outputSchema: {
+        type: 'object',
+        properties: { records: { type: 'object' }, count: { type: 'number' } },
+      },
+    },
+  ),
+  cap(
+    'core.map_fields',
+    'Map Fields',
+    'enrich',
+    {
+      type: 'object',
+      properties: { mapping: { type: 'object', additionalProperties: { type: 'string' } } },
+      required: ['mapping'],
+    },
+    {
+      inputSchema: { type: 'object', properties: { records: { type: 'object' } }, required: ['records'] },
+      outputSchema: { type: 'object', properties: { records: { type: 'object' } } },
+    },
+  ),
+  cap('core.if', 'If', 'control', { type: 'object', properties: {} }),
   cap('core.for_each', 'For Each', 'control', {
     type: 'object',
     properties: { body: { type: 'object' } },
@@ -195,6 +254,7 @@ describe('WorkflowCanvas validation', () => {
     expect(JSON.parse(validateCall?.body ?? '{}')).toMatchObject({
       key: 'canvas.new.canvas.workflow',
       nodes: [
+        { id: 'start', capability: { type: 'core.manual_trigger', version: 1 } },
         { id: 'map_fields_1', capability: { type: 'core.map_fields', version: 1 }, config: { mapping: {} } },
       ],
     });
@@ -226,7 +286,8 @@ describe('WorkflowCanvas templates', () => {
   it('loads a template onto an empty canvas without asking, keeping nothing of the old state', async () => {
     await loaded();
     fireEvent.click(screen.getByRole('button', { name: 'HTTP + CSV → Map fields' }));
-    expect(document.querySelectorAll('[data-node]').length).toBe(3);
+    // Start and the three steps.
+    expect(document.querySelectorAll('[data-node]').length).toBe(4);
     expect((screen.getByLabelText('Workflow name') as HTMLInputElement).value).toBe('HTTP CSV map');
   });
 
@@ -235,9 +296,9 @@ describe('WorkflowCanvas templates', () => {
     fireEvent.change(screen.getByLabelText('Workflow name'), { target: { value: 'My own title' } });
     fireEvent.click(screen.getByRole('button', { name: 'Add step: Parse CSV' }));
     fireEvent.click(screen.getByRole('button', { name: 'HTTP + CSV → Map fields' }));
-    expect(document.querySelectorAll('[data-node]').length).toBe(1); // not replaced yet
+    expect(document.querySelectorAll('[data-node]').length).toBe(2); // Start and the step: not replaced yet
     fireEvent.click(await screen.findByRole('button', { name: 'Replace with template' }));
-    expect(document.querySelectorAll('[data-node]').length).toBe(3);
+    expect(document.querySelectorAll('[data-node]').length).toBe(4);
     expect((screen.getByLabelText('Workflow name') as HTMLInputElement).value).toBe('My own title');
   });
 });

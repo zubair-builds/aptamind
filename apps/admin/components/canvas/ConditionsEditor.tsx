@@ -23,6 +23,7 @@ import type { CanvasIssue } from '@/lib/canvas/types';
 import { Button, IconButton } from '@/components/ui/Button';
 import { FieldIssues } from './FieldIssues';
 import s from './editors.module.css';
+import { useReportInvalid } from './validity';
 
 const KIND_LABELS: Record<ValueKind, string> = {
   text: 'Text',
@@ -67,6 +68,7 @@ function ValueInput({
     kind === 'json' ? (jsonText(value) || '[]').replace(/\s*\n\s*/g, ' ') : String(value ?? ''),
   );
   const [bad, setBad] = useState(false);
+  useReportInvalid(id, bad);
 
   if (kind === 'boolean') {
     return (

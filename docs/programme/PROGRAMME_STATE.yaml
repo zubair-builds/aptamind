@@ -471,10 +471,16 @@ workstreams:
       - {
           id: PR-2,
           title: 'Schema-driven inspectors; remove MCP Source from the palette',
-          status: in_progress,
-          branch: feat/canvas-inspectors,
+          status: merged,
+          pr: 44,
+          merge_sha: e6df479,
         }
-      - { id: PR-3, title: 'Input bindings, visible Start node, run input', status: planned }
+      - {
+          id: PR-3,
+          title: 'Input bindings, visible Start node, run input',
+          status: in_progress,
+          branch: feat/canvas-bindings,
+        }
       - { id: PR-4, title: 'Save & Run, Runs link, live node status', status: planned }
       - { id: PR-5, title: 'UX fixes (delete, layout, key/title, tokens)', status: planned }
       - {

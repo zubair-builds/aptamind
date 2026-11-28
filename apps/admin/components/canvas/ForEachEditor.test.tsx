@@ -11,6 +11,7 @@ const cap = (
   type: string,
   title: string,
   configSchema: CanvasCapability['configSchema'],
+  inputSchema: CanvasCapability['inputSchema'] = {},
 ): CanvasCapability => ({
   type,
   version: 1,
@@ -21,15 +22,24 @@ const cap = (
   stage: 'enrich',
   tier: 'A',
   configSchema,
-  inputSchema: {},
+  inputSchema,
   outputSchema: {},
 });
 
 const capabilities = [
-  cap('core.http_request', 'HTTP request', {
-    type: 'object',
-    properties: { method: { type: 'string', enum: ['GET', 'POST'] }, timeoutMs: { type: 'integer' } },
-  }),
+  cap(
+    'core.http_request',
+    'HTTP request',
+    {
+      type: 'object',
+      properties: { method: { type: 'string', enum: ['GET', 'POST'] }, timeoutMs: { type: 'integer' } },
+    },
+    {
+      type: 'object',
+      properties: { url: { type: 'string' } },
+      required: ['url'],
+    },
+  ),
   cap('core.parse_json', 'Parse JSON', { type: 'object', properties: { recordsPath: { type: 'string' } } }),
   cap('core.if', 'If', { type: 'object', properties: {} }),
   cap('core.for_each', 'For each', { type: 'object', properties: {} }),
@@ -50,9 +60,11 @@ function Harness({
   initial,
   spy,
   issues = [],
+  runInputSources = [],
 }: {
   initial: Config;
   spy: (c: Config) => void;
+  runInputSources?: Parameters<typeof ConfigForm>[0]['runInputSources'];
   issues?: Parameters<typeof ConfigForm>[0]['issues'];
 }) {
   const [config, setConfig] = useState<Config>(initial);
@@ -63,6 +75,7 @@ function Harness({
       config={config}
       capabilities={capabilities}
       issues={issues}
+      runInputSources={runInputSources}
       onChange={(next) => {
         spy(next);
         setConfig(next);
@@ -135,13 +148,51 @@ describe('ForEachEditor (inside the For Each config form)', () => {
   it('edits the per-item input as JSON and does not commit invalid JSON', () => {
     const spy = vi.fn();
     render(<Harness initial={{ body }} spy={spy} />);
-    const box = screen.getByLabelText('Input for each item');
+    const box = screen.getByLabelText('Input (JSON)');
     fireEvent.change(box, { target: { value: '{"url":{"$ref":"item.url"}}' } });
     expect((last(spy).body as Config).input).toEqual({ url: { $ref: 'item.url' } });
     const calls = spy.mock.calls.length;
     fireEvent.change(box, { target: { value: '{"url":' } });
     expect(spy.mock.calls.length).toBe(calls);
     expect(screen.getByRole('alert').textContent).toMatch(/Not valid JSON/);
+  });
+
+  it('binds the per-item input from the item, run input or a custom reference', () => {
+    const spy = vi.fn();
+    render(
+      <Harness
+        initial={{ body: { ...body, input: {} } }}
+        spy={spy}
+        runInputSources={[{ ref: 'run.input.token', label: 'token', group: 'Run input', optional: true }]}
+      />,
+    );
+    const select = screen.getByLabelText('Url source') as HTMLSelectElement;
+    expect([...select.querySelectorAll('optgroup')].map((g) => g.label)).toEqual(['Each item', 'Run input']);
+    fireEvent.change(select, { target: { value: 'ref:item' } });
+    expect((last(spy).body as Config).input).toEqual({ url: { $ref: 'item' } });
+    fireEvent.change(select, { target: { value: 'custom' } });
+    fireEvent.change(screen.getByLabelText('Url reference'), { target: { value: 'item.link' } });
+    expect((last(spy).body as Config).input).toEqual({ url: { $ref: 'item.link' } });
+    expect(screen.getByText(/item\.<field>/)).toBeTruthy();
+  });
+
+  it('shows the issues of the per-item input under their field', () => {
+    render(
+      <Harness
+        initial={{ body: { ...body, input: {} } }}
+        spy={vi.fn()}
+        issues={[
+          {
+            nodeId: 'n',
+            path: 'nodes.0.config.body.input.url',
+            message: 'Required input "url" is not bound',
+            level: 'error',
+            code: 'missing_input',
+          },
+        ]}
+      />,
+    );
+    expect(screen.getByText('Required input "url" is not bound')).toBeTruthy();
   });
 
   it('leaves the other For Each settings to the generic fields', () => {

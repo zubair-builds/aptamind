@@ -5,6 +5,7 @@ import { jsonText, parseJsonText } from '@/lib/canvas/form-schema';
 import type { CanvasIssue } from '@/lib/canvas/types';
 import { FieldIssues, hasError } from './FieldIssues';
 import s from './editors.module.css';
+import { useReportInvalid } from './validity';
 
 const keyOf = (v: unknown): string => JSON.stringify(v) ?? '';
 
@@ -53,6 +54,7 @@ export function JsonField({
     onChange(parsed.value);
   };
 
+  useReportInvalid(id, parseError !== null);
   const invalid = parseError !== null || hasError(issues);
   const errId = `${id}-error`;
   return (
