@@ -30,11 +30,13 @@ function Harness({
   spy,
   schema = SCHEMA,
   issues = [],
+  sources = SOURCES,
 }: {
   initial?: unknown;
   spy: (v: unknown) => void;
   schema?: JsonSchema;
   issues?: CanvasIssue[];
+  sources?: BindingSource[];
 }) {
   const [value, setValue] = useState<unknown>(initial ?? {});
   return (
@@ -42,7 +44,7 @@ function Harness({
       idBase="n1"
       schema={schema}
       input={value}
-      sources={SOURCES}
+      sources={sources}
       issues={issues}
       onChange={(next) => {
         spy(next);
@@ -70,10 +72,69 @@ describe('InputsPanel', () => {
     render(<Harness spy={spy} />);
     const groups = [...source('Text').querySelectorAll('optgroup')].map((g) => g.label);
     expect(groups).toEqual(['Download', 'Run input']);
-    expect(within(source('Text')).getByRole('option', { name: 'contentType (may be missing)' })).toBeTruthy();
+    expect(
+      within(source('Text')).getByRole('option', { name: 'Download: contentType (may be missing)' }),
+    ).toBeTruthy();
     pick('Text', 'ref:nodes.download.output.body');
     expect(last(spy)).toEqual({ text: { $ref: 'nodes.download.output.body' } });
     expect(screen.getByText('nodes.download.output.body', { selector: 'code' })).toBeTruthy();
+  });
+
+  it('says where each source comes from in the option text itself, so a closed select shows it too', () => {
+    render(<Harness spy={vi.fn()} initial={{ text: { $ref: 'run.input.url' } }} />);
+    const select = source('Text');
+    expect(select.selectedOptions[0]?.textContent).toBe('Run input: url (may be missing)');
+    expect(within(select).getByRole('option', { name: 'Download: body' })).toBeTruthy();
+  });
+
+  it('keeps the inside of an artifact out of the list until asked for', () => {
+    const detail = (n: string): BindingSource => ({
+      ref: `nodes.download.output.artifact.${n}`,
+      label: `artifact.${n}`,
+      group: 'Download',
+      optional: true,
+      detail: true,
+    });
+    const many = [
+      ...SOURCES,
+      { ref: 'nodes.download.output.artifact', label: 'artifact', group: 'Download', optional: false },
+      detail('key'),
+      detail('sizeBytes'),
+      detail('mimeType'),
+    ];
+    const spy = vi.fn();
+    render(<Harness spy={spy} sources={many} />);
+    const names = () =>
+      within(source('Text'))
+        .getAllByRole('option')
+        .map((o) => o.textContent);
+    expect(names()).toContain('Download: artifact');
+    expect(names().some((n) => n?.includes('artifact.key'))).toBe(false);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Show 3 artifact details' })[0]!);
+    expect(names()).toContain('Download: artifact.key (may be missing)');
+    expect(screen.getByRole('button', { name: 'Hide artifact details' }).getAttribute('aria-expanded')).toBe(
+      'true',
+    );
+    fireEvent.click(screen.getAllByRole('button', { name: 'Hide artifact details' })[0]!);
+    expect(names().some((n) => n?.includes('artifact.key'))).toBe(false);
+  });
+
+  it('keeps a chosen artifact detail visible even while the others are collapsed', () => {
+    const chosen: BindingSource = {
+      ref: 'nodes.download.output.artifact.key',
+      label: 'artifact.key',
+      group: 'Download',
+      optional: true,
+      detail: true,
+    };
+    render(
+      <Harness
+        spy={vi.fn()}
+        sources={[...SOURCES, chosen]}
+        initial={{ text: { $ref: 'nodes.download.output.artifact.key' } }}
+      />,
+    );
+    expect(source('Text').selectedOptions[0]?.textContent).toBe('Download: artifact.key (may be missing)');
   });
 
   it('writes and clears a typed string, and goes back to not set', () => {

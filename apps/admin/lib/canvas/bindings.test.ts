@@ -11,6 +11,7 @@ import {
   outputPaths,
   reconcileBindings,
   runInputSources,
+  sourceText,
   stepSources,
   withBinding,
 } from './bindings';
@@ -187,6 +188,20 @@ describe('upstream-only sources', () => {
     expect(refs.some((r) => r.startsWith('nodes.start.'))).toBe(false);
     expect(stepSources('http', nodes, edges, CAPS)).toEqual([]);
     expect(stepSources('csv', nodes, edges, CAPS).every((s) => s.group === 'Download')).toBe(true);
+  });
+
+  it('flags the inside of an artifact as detail and words each source with its group', () => {
+    const forMap = stepSources('map', nodes, edges, CAPS);
+    const detail = forMap.filter((s) => s.detail).map((s) => s.ref);
+    expect(detail).toContain('nodes.http.output.artifact.key');
+    expect(forMap.find((s) => s.ref === 'nodes.http.output.artifact')?.detail).toBeUndefined();
+    expect(forMap.find((s) => s.ref === 'nodes.csv.output.records')?.detail).toBeUndefined();
+    expect(sourceText({ ref: 'x', label: 'url', group: 'Run input', optional: true })).toBe(
+      'Run input: url (may be missing)',
+    );
+    expect(sourceText({ ref: 'x', label: 'records', group: 'Parse', optional: false })).toBe(
+      'Parse: records',
+    );
   });
 
   it('turns run input rows and the loop item into sources', () => {

@@ -155,9 +155,15 @@ const PUBLIC_SUFFIXES = new Set([
   'firebaseapp.com',
 ]);
 const SLD_LABELS = new Set(['co', 'com', 'org', 'net', 'gov', 'edu', 'ac', 'or', 'ne', 'go']);
+/**
+ * A real domain ends in a label with a letter. An IPv4 literal ('127.0.0.1', the short '127.1', or the hex
+ * and octal forms) ends in a number, and an IPv6 literal ('[::1]', '::1') has ':' that SCOPE_HOST refuses.
+ */
+const NUMERIC_LABEL = /^(0x[0-9a-f]*|[0-9]+)$/i;
 const isScopeHost = (h: unknown): boolean => {
   if (typeof h !== 'string' || h !== h.trim() || !SCOPE_HOST.test(h)) return false;
   const labels = h.toLowerCase().split('.');
+  if (NUMERIC_LABEL.test(labels[labels.length - 1] ?? '')) return false;
   if (PUBLIC_SUFFIXES.has(labels.join('.'))) return false;
   // co.uk, com.au, ...: a second-level label under a two-letter country code is a public suffix.
   return !(labels.length === 2 && labels[1]?.length === 2 && SLD_LABELS.has(labels[0] ?? ''));
@@ -219,7 +225,7 @@ export function scanSpec(
         path: `${path}.scope.allowedHosts`,
         level: 'error',
         code: 'scope_required',
-        message: `${type} needs config.scope.allowedHosts: concrete hostnames such as example.com, so the canvas cannot reach arbitrary hosts`,
+        message: `${type} needs config.scope.allowedHosts: concrete hostnames such as example.com (not IP addresses), so the canvas cannot reach arbitrary hosts`,
       });
   };
 

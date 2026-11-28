@@ -5,11 +5,13 @@ import {
   bindingOf,
   inputFields,
   isRefTemplate,
+  sourceText,
   withBinding,
   type Binding,
   type BindingSource,
   type InputField,
 } from '@/lib/canvas/bindings';
+import { Button } from '@/components/ui/Button';
 import { parseJsonText } from '@/lib/canvas/form-schema';
 import { issuesAt } from '@/lib/canvas/model';
 import type { CanvasIssue, JsonSchema } from '@/lib/canvas/types';
@@ -158,7 +160,11 @@ function InputRow({
     }
   };
 
-  const groups = [...new Set(sources.map((x) => x.group))];
+  const [showDetails, setShowDetails] = useState(false);
+  const chosenRef = binding.kind === 'ref' ? binding.ref : undefined;
+  const hidden = sources.filter((x) => x.detail && x.ref !== chosenRef);
+  const shown = showDetails ? sources : sources.filter((x) => !x.detail || x.ref === chosenRef);
+  const groups = [...new Set(shown.map((x) => x.group))];
   const invalid = hasError(issues);
   const errId = `${id}-issues`;
   const label = field.label;
@@ -186,17 +192,27 @@ function InputRow({
           <option value="literal">A value I type</option>
           {groups.map((g) => (
             <optgroup key={g} label={g}>
-              {sources
+              {shown
                 .filter((x) => x.group === g)
                 .map((x) => (
                   <option key={x.ref} value={`ref:${x.ref}`}>
-                    {x.optional ? `${x.label} (may be missing)` : x.label}
+                    {sourceText(x)}
                   </option>
                 ))}
             </optgroup>
           ))}
           <option value="custom">Custom reference…</option>
         </select>
+        {hidden.length > 0 && (
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-expanded={showDetails}
+            onClick={() => setShowDetails((v) => !v)}
+          >
+            {showDetails ? 'Hide artifact details' : `Show ${hidden.length} artifact details`}
+          </Button>
+        )}
       </div>
 
       {mode === 'literal' && (

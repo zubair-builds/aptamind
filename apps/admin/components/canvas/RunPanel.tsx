@@ -174,7 +174,7 @@ export function RunPanel({
           )}
           {view.pollError && (
             <p role="status" className={s.help}>
-              Couldn&apos;t refresh the run status. Trying again.
+              {view.gaveUp ? view.pollError : "Couldn't refresh the run status. Trying again."}
             </p>
           )}
           {needsWorkerHint(view, now) && (

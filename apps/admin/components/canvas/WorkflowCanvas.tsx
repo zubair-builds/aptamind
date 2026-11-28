@@ -472,7 +472,7 @@ export default function WorkflowCanvas() {
       const res = await fetch(`/api/workflows/${encodeURIComponent(target.key)}/runs`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ input }),
+        body: JSON.stringify({ input, version: target.version }),
       });
       const started = (await res.json().catch(() => ({}))) as {
         runId?: string;

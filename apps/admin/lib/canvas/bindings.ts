@@ -149,7 +149,16 @@ export interface BindingSource {
   /** The step (or "Run input", "Each item") the property belongs to. */
   group: string;
   optional: boolean;
+  /** Rarely wanted (the inside of an artifact): kept out of the picker until asked for. */
+  detail?: boolean;
 }
+
+/** The text of a source in a picker: it says where the value comes from even when the list is closed. */
+export const sourceText = (x: BindingSource): string =>
+  `${x.group}: ${x.label}${x.optional ? ' (may be missing)' : ''}`;
+
+/** The fields inside an artifact (`artifact.key`, `artifact.sizeBytes`, …) are noise next to `artifact`. */
+const isDetailPath = (path: string): boolean => /^artifact\./.test(path);
 
 /** Steps that lead into `nodeId`, through any number of connections. The step itself is not included. */
 export function ancestorsOf(nodeId: string, edges: CanvasEdgeLike[]): Set<string> {
@@ -192,6 +201,7 @@ export function stepSources(
         label: p.path,
         group: n.data.label || n.id,
         optional: p.optional,
+        ...(isDetailPath(p.path) ? { detail: true } : {}),
       });
   }
   return out;
