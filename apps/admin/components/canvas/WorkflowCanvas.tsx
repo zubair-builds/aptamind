@@ -80,7 +80,11 @@ export default function WorkflowCanvas() {
   const [capabilities, setCapabilities] = useState<CanvasCapability[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [enabled, setEnabled] = useState(true);
-  const [validated, setValidated] = useState<{ signature: string; issues: CanvasIssue[] } | null>(null);
+  const [validated, setValidated] = useState<{
+    signature: string;
+    issues: CanvasIssue[];
+    failed?: boolean;
+  } | null>(null);
   const [banner, setBanner] = useState<Banner | null>(null);
   const [registering, setRegistering] = useState(false);
   const [showPreview, setShowPreview] = useState(false);
@@ -117,7 +121,11 @@ export default function WorkflowCanvas() {
       })
         .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
         .then((data: { issues?: CanvasIssue[] }) => setValidated({ signature, issues: data.issues ?? [] }))
-        .catch(() => undefined);
+        .catch((e: unknown) => {
+          // An aborted request means a newer graph is being checked; anything else is a failed check.
+          if (!(e instanceof DOMException && e.name === 'AbortError'))
+            setValidated({ signature, issues: [], failed: true });
+        });
     }, 400);
     return () => {
       clearTimeout(timer);
@@ -126,10 +134,14 @@ export default function WorkflowCanvas() {
     // `signature` is the serialized spec; it is the only input.
   }, [signature, enabled, nodes.length === 0]);
 
+  const latestSignature = useRef(signature);
+  latestSignature.current = signature;
+
   const issues = useMemo(
     () => (nodes.length === 0 ? [] : (validated?.issues ?? [])),
     [validated, nodes.length],
   );
+  const checkFailed = validated?.failed === true && validated.signature === signature;
   const checking = nodes.length > 0 && enabled && validated?.signature !== signature;
   const nodeIds = useMemo(() => new Set(nodes.map((n) => n.id)), [nodes]);
   const generalIssues = issuesWithoutNode(issues, nodeIds);
@@ -228,7 +240,9 @@ export default function WorkflowCanvas() {
       };
       if (!res.ok) {
         const structured = (data.error?.issues ?? []).filter(isStructuredIssue);
-        if (structured.length > 0) setValidated({ signature, issues: structured });
+        // Only while the graph is still the one that was sent: a stale answer must not overwrite a newer check.
+        if (structured.length > 0 && latestSignature.current === signature)
+          setValidated({ signature, issues: structured });
         setBanner({
           signature,
           tone: 'error',
@@ -291,13 +305,15 @@ export default function WorkflowCanvas() {
         <span className={s.spacer} />
         {nodes.length > 0 && (
           <span className={s.summary} aria-live="polite">
-            {checking
-              ? 'Checking…'
-              : totals.errors > 0
-                ? `${totals.errors} ${totals.errors === 1 ? 'error' : 'errors'} to fix`
-                : totals.warnings > 0
-                  ? `Ready · ${totals.warnings} ${totals.warnings === 1 ? 'note' : 'notes'}`
-                  : 'Ready to register'}
+            {checkFailed
+              ? "Couldn't check this workflow"
+              : checking
+                ? 'Checking…'
+                : totals.errors > 0
+                  ? `${totals.errors} ${totals.errors === 1 ? 'error' : 'errors'} to fix`
+                  : totals.warnings > 0
+                    ? `Ready · ${totals.warnings} ${totals.warnings === 1 ? 'note' : 'notes'}`
+                    : 'Ready to register'}
           </span>
         )}
         <Button

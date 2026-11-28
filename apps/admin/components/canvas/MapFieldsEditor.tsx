@@ -140,7 +140,7 @@ export function MapFieldsEditor({
                           onChange={(e) =>
                             patch(uid, {
                               transforms: e.target.checked
-                                ? TRANSFORMS.filter((x) => x === t || row.transforms.includes(x))
+                                ? [...row.transforms, t]
                                 : row.transforms.filter((x) => x !== t),
                             })
                           }
@@ -149,6 +149,11 @@ export function MapFieldsEditor({
                       </label>
                     ))}
                   </div>
+                  {row.transforms.length > 1 && (
+                    <p className={s.help}>
+                      Applied in this order: {row.transforms.map((t) => TRANSFORM_LABELS[t]).join(', ')}.
+                    </p>
+                  )}
                 </details>
                 <div className={s.rowWide}>
                   <DefaultCell

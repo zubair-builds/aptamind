@@ -37,6 +37,23 @@ export function labelFor(name: string): string {
 
 const typeOf = (s: JsonSchema): string | undefined => (Array.isArray(s.type) ? undefined : s.type);
 
+const num = (v: unknown): number | undefined => (typeof v === 'number' ? v : undefined);
+
+/** Inclusive lower bound: `minimum`, or the exclusive bound (one above it for whole numbers). */
+function lowerBound(schema: JsonSchema, t: 'number' | 'integer'): number | undefined {
+  const exclusive = num(schema.exclusiveMinimum);
+  return (
+    schema.minimum ?? (exclusive === undefined ? undefined : t === 'integer' ? exclusive + 1 : exclusive)
+  );
+}
+
+function upperBound(schema: JsonSchema, t: 'number' | 'integer'): number | undefined {
+  const exclusive = num(schema.exclusiveMaximum);
+  return (
+    schema.maximum ?? (exclusive === undefined ? undefined : t === 'integer' ? exclusive - 1 : exclusive)
+  );
+}
+
 function fieldFor(name: string, schema: JsonSchema, required: boolean, depth: number): Field {
   const base = {
     name,
@@ -54,7 +71,7 @@ function fieldFor(name: string, schema: JsonSchema, required: boolean, depth: nu
       return { ...base, kind: 'string' };
     case 'number':
     case 'integer':
-      return { ...base, kind: t, min: schema.minimum, max: schema.maximum };
+      return { ...base, kind: t, min: lowerBound(schema, t), max: upperBound(schema, t) };
     case 'boolean':
       return { ...base, kind: 'boolean' };
     case 'array':

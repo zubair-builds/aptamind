@@ -4,6 +4,7 @@ import { useId, useRef, useState } from 'react';
 import {
   CONDITION_LABELS,
   CONDITION_OPS,
+  acceptsJsonValue,
   casesFromValue,
   conditionsFromValue,
   defaultValue,
@@ -27,7 +28,7 @@ const KIND_LABELS: Record<ValueKind, string> = {
   text: 'Text',
   number: 'Number',
   boolean: 'Yes/no',
-  json: 'List (JSON)',
+  json: 'JSON',
 };
 
 /** Stable keys for a list whose length changes (rows keep their local text when one is removed). */
@@ -51,11 +52,13 @@ function useKeys(length: number) {
 /** A value box typed by kind. Text typed here that is not valid for the kind is kept, not committed. */
 function ValueInput({
   id,
+  op,
   kind,
   value,
   onCommit,
 }: {
   id: string;
+  op: ConditionOp;
   kind: ValueKind;
   value: unknown;
   onCommit: (v: unknown) => void;
@@ -78,7 +81,13 @@ function ValueInput({
       </select>
     );
   }
-  const hint = kind === 'number' ? 'Enter a number.' : 'Enter a JSON list, for example ["a", "b"].';
+  const isList = op === 'in' || op === 'nin';
+  const hint =
+    kind === 'number'
+      ? 'Enter a number.'
+      : isList
+        ? 'Enter a JSON list, for example ["a", "b"].'
+        : 'Enter valid JSON, for example null.';
   return (
     <>
       <input
@@ -92,7 +101,9 @@ function ValueInput({
         onChange={(e) => {
           setText(e.target.value);
           const parsed = parseValueText(kind, e.target.value);
-          if (kind === 'text' || parsed !== undefined) {
+          const ok =
+            kind === 'text' || (parsed !== undefined && (kind !== 'json' || acceptsJsonValue(op, parsed)));
+          if (ok) {
             setBad(false);
             onCommit(parsed);
           } else setBad(true);
@@ -173,6 +184,7 @@ function ConditionRow({
             <ValueInput
               key={`${cond.op}:${kind}`}
               id={`${id}-value`}
+              op={cond.op}
               kind={kind}
               value={cond.value}
               onCommit={(value) => onChange({ ...cond, value })}

@@ -105,7 +105,7 @@ describe('ForEachEditor (inside the For Each config form)', () => {
     const spy = vi.fn();
     render(<Harness initial={{ body }} spy={spy} />);
     fireEvent.click(screen.getByLabelText('A canvas workflow'));
-    expect(last(spy).body).toEqual({ workflow: { key: 'canvas.' }, input: { $ref: 'item' } });
+    expect(last(spy).body).toEqual({ workflow: { key: '' }, input: { $ref: 'item' } });
     fireEvent.change(screen.getByLabelText('Workflow key (required)'), {
       target: { value: 'canvas.enrich' },
     });
@@ -118,6 +118,18 @@ describe('ForEachEditor (inside the For Each config form)', () => {
     expect(last(spy).body).toEqual({ workflow: { key: 'canvas.enrich' }, input: { $ref: 'item' } });
     fireEvent.click(screen.getByLabelText('A step'));
     expect((last(spy).body as Config).capability).toEqual({ type: 'core.http_request', version: 1 });
+  });
+
+  it('keeps retry and timeout when the body switches to a workflow', () => {
+    const spy = vi.fn();
+    render(<Harness initial={{ body: { ...body, retry: { attempts: 2 }, timeoutMs: 9 } }} spy={spy} />);
+    fireEvent.click(screen.getByLabelText('A canvas workflow'));
+    expect(last(spy).body).toEqual({
+      workflow: { key: '' },
+      input: { $ref: 'item' },
+      retry: { attempts: 2 },
+      timeoutMs: 9,
+    });
   });
 
   it('edits the per-item input as JSON and does not commit invalid JSON', () => {

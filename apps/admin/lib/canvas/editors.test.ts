@@ -3,6 +3,7 @@ import {
   bodyKindOf,
   casesFromValue,
   conditionsFromValue,
+  acceptsJsonValue,
   defaultValue,
   duplicateTargets,
   kindOfValue,
@@ -62,7 +63,12 @@ describe('conditions', () => {
     expect(valueKindsFor('in')).toEqual(['json']);
     expect(valueKindsFor('gt')).toEqual(['number']);
     expect(valueKindsFor('contains')).toEqual(['text']);
-    expect(valueKindsFor('eq')).toEqual(['text', 'number', 'boolean']);
+    expect(valueKindsFor('eq')).toEqual(['text', 'number', 'boolean', 'json']);
+    expect(kindOfValue(null)).toBe('json');
+    expect(defaultValue('eq', 'json')).toBeNull();
+    expect(acceptsJsonValue('in', { a: 1 })).toBe(false);
+    expect(acceptsJsonValue('nin', ['a'])).toBe(true);
+    expect(acceptsJsonValue('eq', null)).toBe(true);
     expect(kindOfValue(true)).toBe('boolean');
     expect(kindOfValue(3)).toBe('number');
     expect(kindOfValue(['a'])).toBe('json');
@@ -111,7 +117,18 @@ describe('for_each body', () => {
       { capability: { type: 'x', version: 1 }, config: { a: 1 }, input: { $ref: 'item' } },
       'workflow',
     );
-    expect(wf).toEqual({ workflow: { key: 'canvas.' }, input: { $ref: 'item' } });
+    expect(wf).toEqual({ workflow: { key: '' }, input: { $ref: 'item' } });
+    expect(
+      switchBodyKind(
+        {
+          capability: { type: 'core.parse_json', version: 1 },
+          config: {},
+          retry: { attempts: 2 },
+          timeoutMs: 5,
+        },
+        'workflow',
+      ),
+    ).toEqual({ workflow: { key: '' }, retry: { attempts: 2 }, timeoutMs: 5 });
     const cap = switchBodyKind(wf, 'capability');
     expect(cap).toMatchObject({
       capability: { type: 'core.http_request', version: 1 },

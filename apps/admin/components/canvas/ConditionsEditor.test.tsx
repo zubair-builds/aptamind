@@ -70,6 +70,25 @@ describe('ConditionsEditor', () => {
     expect(screen.getByRole('alert').textContent).toMatch(/JSON list/);
   });
 
+  it('can store null for equals and shows a stored null as JSON', () => {
+    const spy = vi.fn();
+    render(<Harness initial={[{ path: 'x', op: 'eq', value: null }]} spy={spy} />);
+    expect((screen.getByLabelText('Value type') as HTMLSelectElement).value).toBe('json');
+    expect((screen.getByLabelText('Value') as HTMLInputElement).value).toBe('null');
+    fireEvent.change(screen.getByLabelText('Value'), { target: { value: '{"a":1}' } });
+    expect(last(spy)).toEqual([{ path: 'x', op: 'eq', value: { a: 1 } }]);
+  });
+
+  it('only commits a list for "is one of"', () => {
+    const spy = vi.fn();
+    render(<Harness initial={[{ path: 'tier', op: 'in', value: [] }]} spy={spy} />);
+    const calls = spy.mock.calls.length;
+    fireEvent.change(screen.getByLabelText('Value'), { target: { value: '{"a":1}' } });
+    fireEvent.change(screen.getByLabelText('Value'), { target: { value: 'null' } });
+    expect(spy.mock.calls.length).toBe(calls);
+    expect(screen.getByRole('alert').textContent).toMatch(/JSON list/);
+  });
+
   it('switches an equals value between text, number and yes/no', () => {
     const spy = vi.fn();
     render(<Harness initial={[{ path: 'ok', op: 'eq', value: 'x' }]} spy={spy} />);

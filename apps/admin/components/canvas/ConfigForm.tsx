@@ -1,6 +1,6 @@
 'use client';
 
-import { useId, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { fieldsFor, needsRawConfig, setConfigField, type Field } from '@/lib/canvas/form-schema';
 import { issuesAt } from '@/lib/canvas/model';
 import type { CanvasCapability, CanvasIssue, JsonSchema } from '@/lib/canvas/types';
@@ -67,6 +67,75 @@ function StringList({
         </Button>
       </div>
     </div>
+  );
+}
+
+/**
+ * A number box that keeps what was typed ("0.", "1e3") and commits only a finite number (a whole
+ * number for integer fields). Empty text clears the value.
+ */
+function NumberInput({
+  id,
+  field,
+  value,
+  onChange,
+  invalid,
+  describedBy,
+}: {
+  id: string;
+  field: Field;
+  value: unknown;
+  onChange: (raw: unknown) => void;
+  invalid: true | undefined;
+  describedBy?: string;
+}) {
+  const [text, setText] = useState(() => (typeof value === 'number' ? String(value) : ''));
+  const [bad, setBad] = useState(false);
+  const committed = useRef(value);
+  useEffect(() => {
+    // Take a value that changed from outside; keep the text while it still means the same number.
+    if (value !== committed.current) {
+      committed.current = value;
+      setText(typeof value === 'number' ? String(value) : '');
+      setBad(false);
+    }
+  }, [value]);
+  const whole = field.kind === 'integer';
+  return (
+    <>
+      <input
+        id={id}
+        type="text"
+        inputMode={whole ? 'numeric' : 'decimal'}
+        value={text}
+        placeholder={typeof field.default === 'number' ? String(field.default) : undefined}
+        aria-invalid={bad || invalid}
+        aria-describedby={describedBy}
+        onChange={(e) => {
+          const next = e.target.value;
+          setText(next);
+          if (next.trim() === '') {
+            setBad(false);
+            committed.current = undefined;
+            onChange(undefined);
+            return;
+          }
+          const n = Number(next);
+          if (!Number.isFinite(n) || (whole && !Number.isInteger(n))) {
+            setBad(true);
+            return;
+          }
+          setBad(false);
+          committed.current = n;
+          onChange(n);
+        }}
+      />
+      {bad && (
+        <p className={s.error} role="alert">
+          {whole ? 'Enter a whole number.' : 'Enter a number.'}
+        </p>
+      )}
+    </>
   );
 }
 
@@ -163,17 +232,13 @@ function FieldControl({
     case 'number':
     case 'integer':
       return wrap(
-        <input
+        <NumberInput
           id={id}
-          type="number"
-          min={field.min}
-          max={field.max}
-          step={field.kind === 'integer' ? 1 : 'any'}
-          value={typeof value === 'number' ? value : ''}
-          placeholder={typeof field.default === 'number' ? String(field.default) : undefined}
-          aria-invalid={invalid}
-          aria-describedby={describedBy}
-          onChange={(e) => onChange(e.target.value)}
+          field={field}
+          value={value}
+          onChange={onChange}
+          invalid={invalid}
+          describedBy={describedBy}
         />,
       );
     case 'boolean':

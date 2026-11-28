@@ -41,9 +41,14 @@ export const CANVAS_KEY_PREFIX = 'canvas.';
 /** `canvas.<slug of the title>`; the server only accepts `canvas.*` keys (ADR-0024). */
 export function workflowKey(title: string): string {
   const slug = title
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '.')
-    .replace(/^\.+|\.+$/g, '');
+    .replace(/^\.+|\.+$/g, '')
+    // The registry accepts keys up to 128 characters.
+    .slice(0, 120)
+    .replace(/\.+$/, '');
   return `${CANVAS_KEY_PREFIX}${slug || 'workflow'}`;
 }
 

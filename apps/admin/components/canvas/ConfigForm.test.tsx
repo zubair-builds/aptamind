@@ -84,6 +84,31 @@ describe('ConfigForm', () => {
     expect(last(spy).keepMe).toBe(1);
   });
 
+  it('accepts fractions and keeps text that is not a number out of the config', () => {
+    const spy = vi.fn();
+    const s: JsonSchema = {
+      type: 'object',
+      properties: {
+        maxFailureRatio: { type: 'number', minimum: 0, maximum: 1 },
+        timeoutMs: { type: 'integer', exclusiveMinimum: 0 },
+      },
+    };
+    render(<Harness initial={{}} spy={spy} s={s} />);
+    const ratio = screen.getByLabelText('Max failure ratio') as HTMLInputElement;
+    fireEvent.change(ratio, { target: { value: '0.' } });
+    expect(ratio.value).toBe('0.');
+    fireEvent.change(ratio, { target: { value: '0.5' } });
+    expect(last(spy).maxFailureRatio).toBe(0.5);
+    const calls = spy.mock.calls.length;
+    fireEvent.change(ratio, { target: { value: '0.5x' } });
+    expect(spy.mock.calls.length).toBe(calls);
+    expect(screen.getByRole('alert').textContent).toMatch(/Enter a number/);
+    const timeout = screen.getByLabelText('Timeout ms') as HTMLInputElement;
+    fireEvent.change(timeout, { target: { value: '1.9' } });
+    expect(last(spy).timeoutMs).toBeUndefined();
+    expect(screen.getAllByRole('alert').map((a) => a.textContent)).toContain('Enter a whole number.');
+  });
+
   it('marks required fields and shows the description as helper text', () => {
     render(<Harness initial={{}} spy={() => {}} />);
     expect(screen.getByLabelText('Name (required)')).toBeTruthy();

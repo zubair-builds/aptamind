@@ -24,7 +24,7 @@ const data = (over: Partial<CanvasNodeData> = {}): CanvasNodeData => ({
 describe('workflowKey', () => {
   it('prefixes canvas. and slugs the title', () => {
     expect(workflowKey('HTTP + CSV Map')).toBe('canvas.http.csv.map');
-    expect(workflowKey('  Ünïcode ✓ ')).toBe('canvas.n.code');
+    expect(workflowKey('  Ünïcode ✓ ')).toBe('canvas.unicode');
     expect(workflowKey('!!!')).toBe('canvas.workflow');
   });
 });
@@ -90,5 +90,13 @@ describe('issues helpers', () => {
     expect(issuesAt(issuesForNode(issues, 'a'), 'config.mapping')).toHaveLength(1);
     expect(issuesAt(issuesForNode(issues, 'a'), 'config.map')).toHaveLength(0);
     expect(countByLevel(issues)).toEqual({ errors: 3, warnings: 1 });
+  });
+});
+
+describe('workflowKey limits', () => {
+  it('stays within the registry key length', () => {
+    const key = workflowKey('a'.repeat(300));
+    expect(key.length).toBeLessThanOrEqual(128);
+    expect(key.startsWith('canvas.')).toBe(true);
   });
 });

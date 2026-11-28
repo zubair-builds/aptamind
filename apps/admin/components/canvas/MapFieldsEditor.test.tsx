@@ -60,6 +60,14 @@ describe('MapFieldsEditor', () => {
     expect(last(spy)).toEqual({ name: 'full_name' });
   });
 
+  it('keeps the order in which transforms were chosen', () => {
+    const spy = vi.fn();
+    render(<Harness initial={{ name: { path: 'n', transforms: ['upper', 'lower'] } }} spy={spy} />);
+    fireEvent.click(screen.getByLabelText('Trim'));
+    expect(last(spy)).toEqual({ name: { path: 'n', transforms: ['upper', 'lower', 'trim'] } });
+    expect(screen.getByText(/Applied in this order: Uppercase, Lowercase, Trim/)).toBeTruthy();
+  });
+
   it('sets a JSON default and refuses invalid JSON', () => {
     const spy = vi.fn();
     render(<Harness initial={{ n: 'count' }} spy={spy} />);

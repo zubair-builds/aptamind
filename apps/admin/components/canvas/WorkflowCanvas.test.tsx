@@ -204,6 +204,24 @@ describe('WorkflowCanvas validation', () => {
   });
 });
 
+describe('WorkflowCanvas validation failures', () => {
+  it('says so when the server cannot check the graph instead of staying on "Checking…"', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    await loaded();
+    vi.mocked(fetch).mockImplementation(async (url) =>
+      String(url) === '/api/workflows/validate'
+        ? new Response('{}', { status: 500 })
+        : new Response('{}', { status: 404 }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Add step: Parse CSV' }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(600);
+    });
+    expect(screen.getByText("Couldn't check this workflow")).toBeTruthy();
+    expect(screen.queryByText('Checking…')).toBeNull();
+  });
+});
+
 describe('WorkflowCanvas templates', () => {
   it('loads a template onto an empty canvas without asking, keeping nothing of the old state', async () => {
     await loaded();

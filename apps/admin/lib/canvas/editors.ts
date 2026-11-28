@@ -134,13 +134,13 @@ export function valueKindsFor(op: ConditionOp): ValueKind[] {
   if (op === 'in' || op === 'nin') return ['json'];
   if (op === 'gt' || op === 'gte' || op === 'lt' || op === 'lte') return ['number'];
   if (op === 'contains' || op === 'starts_with') return ['text'];
-  return ['text', 'number', 'boolean'];
+  return ['text', 'number', 'boolean', 'json'];
 }
 
 export function kindOfValue(value: unknown): ValueKind {
   if (typeof value === 'boolean') return 'boolean';
   if (typeof value === 'number') return 'number';
-  if (value !== null && typeof value === 'object') return 'json';
+  if (value === null || typeof value === 'object') return 'json';
   return 'text';
 }
 
@@ -148,11 +148,15 @@ export function kindOfValue(value: unknown): ValueKind {
 export function defaultValue(op: ConditionOp, kind?: ValueKind): unknown {
   if (!opNeedsValue(op)) return undefined;
   const k = kind ?? valueKindsFor(op)[0];
-  if (k === 'json') return [];
+  if (k === 'json') return op === 'in' || op === 'nin' ? [] : null;
   if (k === 'number') return 0;
   if (k === 'boolean') return true;
   return '';
 }
+
+/** Whether a parsed JSON value may be stored for this operator: `in` / `nin` match only against a list. */
+export const acceptsJsonValue = (op: ConditionOp, value: unknown): boolean =>
+  op === 'in' || op === 'nin' ? Array.isArray(value) : true;
 
 /** Text typed into a value box → the typed value; undefined while the text is not valid for the kind. */
 export function parseValueText(kind: ValueKind, text: string): unknown {
@@ -213,8 +217,13 @@ export function bodyKindOf(body: unknown): BodyKind {
 /** The body after switching between a capability and a subworkflow (the other side is removed). */
 export function switchBodyKind(body: unknown, kind: BodyKind): Record<string, unknown> {
   const b = isRecord(body) ? body : {};
-  const common = b.input !== undefined ? { input: b.input } : {};
+  // Input, retry and timeout belong to the body, whichever side it runs.
+  const common = {
+    ...(b.input !== undefined ? { input: b.input } : {}),
+    ...(b.retry !== undefined ? { retry: b.retry } : {}),
+    ...(b.timeoutMs !== undefined ? { timeoutMs: b.timeoutMs } : {}),
+  };
   return kind === 'workflow'
-    ? { workflow: { key: 'canvas.' }, ...common }
+    ? { workflow: { key: '' }, ...common }
     : { capability: { type: 'core.http_request', version: 1 }, config: {}, ...common };
 }
