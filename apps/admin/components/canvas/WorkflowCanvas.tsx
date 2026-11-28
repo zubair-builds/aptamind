@@ -28,6 +28,7 @@ import {
   buildSpec,
   countByLevel,
   entryNodeIds,
+  hasUserContent,
   issuesForNode,
   issuesWithoutNode,
   specSignature,
@@ -35,6 +36,7 @@ import {
   type Banner,
   type CanvasNodeData,
 } from '@/lib/canvas/model';
+import { buildRunInput } from '@/lib/canvas/run';
 import { START_ID } from '@/lib/canvas/start';
 import { initialConfig } from '@/lib/canvas/palette';
 import { TEMPLATES, instantiateTemplate, startNodeData, type CanvasTemplate } from '@/lib/canvas/templates';
@@ -42,9 +44,41 @@ import type { CanvasCapability, CanvasIssue } from '@/lib/canvas/types';
 import s from './canvas.module.css';
 import { EdgeInspector, Inspector, InspectorEmpty } from './Inspector';
 import { Palette } from './Palette';
+import { RunPanel } from './RunPanel';
+import { useRunPolling } from './useRunPolling';
 import { InvalidFieldsProvider } from './validity';
 
 type CanvasNode = Node<CanvasNodeData & { errors?: number; warnings?: number }>;
+
+const RUN_STATE_LABEL: Record<string, string> = {
+  QUEUED: 'Queued',
+  RUNNING: 'Running',
+  FANNING_OUT: 'Running',
+  RETRY_SCHEDULED: 'Retrying',
+  WAITING: 'Waiting',
+  COMPLETED: 'Done',
+  FAILED: 'Failed',
+  SKIPPED: 'Skipped',
+  CANCELLED: 'Cancelled',
+};
+const RUN_STATE_CLASS: Record<string, string | undefined> = {
+  COMPLETED: s.runOk,
+  FAILED: s.badgeError,
+  RETRY_SCHEDULED: s.badgeWarn,
+  WAITING: s.badgeWarn,
+};
+
+/** The state of the step in the run shown below, on the node itself (the text carries the meaning). */
+function RunStateBadge({ state }: { state?: string }) {
+  if (!state) return null;
+  return (
+    <div className={s.nodeBadges}>
+      <span className={`${s.badge} ${RUN_STATE_CLASS[state] ?? s.runLive}`}>
+        {RUN_STATE_LABEL[state] ?? state}
+      </span>
+    </div>
+  );
+}
 
 function StepNode({ data, selected }: NodeProps<CanvasNode>) {
   return (
@@ -68,6 +102,7 @@ function StepNode({ data, selected }: NodeProps<CanvasNode>) {
           ) : null}
         </div>
       )}
+      <RunStateBadge state={data.runState} />
       <Handle type="source" position={Position.Right} />
     </div>
   );
@@ -89,6 +124,7 @@ function StartNode({ data, selected }: NodeProps<CanvasNode>) {
           </span>
         </div>
       )}
+      <RunStateBadge state={data.runState} />
       <Handle type="source" position={Position.Right} />
     </div>
   );
@@ -116,6 +152,17 @@ export default function WorkflowCanvas() {
   } | null>(null);
   const [banner, setBanner] = useState<Banner | null>(null);
   const [registering, setRegistering] = useState(false);
+  // The graph last saved from here, and the run started from it (shown until the graph changes).
+  const [saved, setSaved] = useState<{ signature: string; key: string; version: number } | null>(null);
+  const [runStart, setRunStart] = useState<{
+    runId: string;
+    workflowKey: string;
+    state: string;
+    signature: string;
+  } | null>(null);
+  const [runValues, setRunValues] = useState<Record<string, string>>({});
+  const [runErrors, setRunErrors] = useState<Record<string, string>>({});
+  const runView = useRunPolling(runStart);
   const [showPreview, setShowPreview] = useState(false);
   const [pendingTemplate, setPendingTemplate] = useState<CanvasTemplate | null>(null);
   const [invalidFields, setInvalidFields] = useState(0);
@@ -182,13 +229,37 @@ export default function WorkflowCanvas() {
   const totals = countByLevel(issues);
   const shownBanner = visibleBanner(banner, signature);
 
+  // The run's step states sit on the nodes only while the graph is the one that was run.
+  const overlay = runStart !== null && runStart.signature === signature;
+  const startRows = nodes.find((n) => n.id === START_ID)?.data.runInput ?? [];
+  const stepNames = useMemo(() => Object.fromEntries(nodes.map((n) => [n.id, n.data.label])), [nodes]);
+  const errorCount = countByLevel(issues).errors;
+  // Why Save is off (shown next to the buttons): a graph the server has already refused, or text that
+  // could not be applied, cannot be saved.
+  const blockReason =
+    stepCount === 0
+      ? 'Add a step to save this workflow.'
+      : invalidFields > 0
+        ? INVALID_FIELDS_MESSAGE('saving')
+        : errorCount > 0
+          ? `Fix the ${errorCount === 1 ? 'error' : `${errorCount} errors`} marked on the steps to save.`
+          : null;
+
   const displayNodes = useMemo(
     () =>
       nodes.map((n) => {
         const c = countByLevel(issuesForNode(issues, n.id));
-        return { ...n, data: { ...n.data, errors: c.errors, warnings: c.warnings } };
+        return {
+          ...n,
+          data: {
+            ...n.data,
+            errors: c.errors,
+            warnings: c.warnings,
+            runState: overlay ? runView?.nodes[n.id] : undefined,
+          },
+        };
       }),
-    [nodes, issues],
+    [nodes, issues, overlay, runView],
   );
 
   const selected = nodes.find((n) => n.selected);
@@ -304,7 +375,7 @@ export default function WorkflowCanvas() {
   };
 
   const chooseTemplate = (t: CanvasTemplate) => {
-    if (stepCount === 0) applyTemplate(t);
+    if (!hasUserContent(nodes)) applyTemplate(t);
     else setPendingTemplate(t);
   };
 
@@ -322,49 +393,114 @@ export default function WorkflowCanvas() {
     URL.revokeObjectURL(url);
   };
 
-  const registerSpec = async () => {
+  /**
+   * Save: register the graph (a structured 400 is mapped onto the steps). Save & Run: save, then start a run
+   * with the run input from the form and follow it. A graph that was already saved from here is not
+   * registered again (the key is taken), it is just run.
+   */
+  const saveWorkflow = async (andRun: boolean) => {
     if (stepCount === 0) {
-      setBanner({ signature, tone: 'error', message: 'Add at least one step before registering.' });
+      setBanner({ signature, tone: 'error', message: 'Add at least one step before saving.' });
       return;
     }
     if (invalidFields > 0) {
-      setBanner({ signature, tone: 'error', message: INVALID_FIELDS_MESSAGE('registering') });
+      setBanner({ signature, tone: 'error', message: INVALID_FIELDS_MESSAGE('saving') });
       return;
+    }
+    let input: Record<string, unknown> = {};
+    if (andRun) {
+      const built = buildRunInput(startRows, runValues);
+      setRunErrors(built.ok ? {} : built.errors);
+      if (!built.ok) {
+        setBanner({
+          signature,
+          tone: 'error',
+          message: 'Fill in the run input marked below, then run again.',
+        });
+        return;
+      }
+      input = built.input;
     }
     setRegistering(true);
     setBanner(null);
     try {
-      const res = await fetch('/api/workflows', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: signature,
-      });
-      const data = (await res.json().catch(() => ({}))) as {
-        key?: string;
-        version?: number;
-        created?: boolean;
-        error?: { message?: string; issues?: unknown[] };
-        message?: string;
-      };
-      if (!res.ok) {
-        const structured = (data.error?.issues ?? []).filter(isStructuredIssue);
-        // Only while the graph is still the one that was sent: a stale answer must not overwrite a newer check.
-        if (structured.length > 0 && latestSignature.current === signature)
-          setValidated({ signature, issues: structured });
-        setBanner({
-          signature,
-          tone: 'error',
-          message: data.error?.message ?? data.message ?? `Registration failed (${res.status})`,
+      let target = saved?.signature === signature ? saved : null;
+      if (!target) {
+        const res = await fetch('/api/workflows', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: signature,
         });
-      } else {
+        const data = (await res.json().catch(() => ({}))) as {
+          key?: string;
+          version?: number;
+          created?: boolean;
+          error?: { message?: string; issues?: unknown[] };
+          message?: string;
+        };
+        if (!res.ok || !data.key) {
+          const structured = (data.error?.issues ?? []).filter(isStructuredIssue);
+          // Only while the graph is still the one that was sent: a stale answer must not overwrite a newer check.
+          if (structured.length > 0 && latestSignature.current === signature)
+            setValidated({ signature, issues: structured });
+          setBanner({
+            signature,
+            tone: 'error',
+            message: data.error?.message ?? data.message ?? `Saving failed (${res.status})`,
+          });
+          return;
+        }
+        target = { signature, key: data.key, version: data.version ?? 1 };
+        setSaved(target);
+        if (!andRun)
+          setBanner({
+            signature,
+            tone: 'success',
+            message: data.created
+              ? `Saved as ${data.key} (version ${data.version}).`
+              : `Already saved as ${data.key} (version ${data.version}).`,
+          });
+      } else if (!andRun) {
         setBanner({
           signature,
           tone: 'success',
-          message: data.created
-            ? `Registered as ${data.key} (version ${data.version}).`
-            : `Already registered as ${data.key} (version ${data.version}).`,
+          message: `Already saved as ${target.key} (version ${target.version}).`,
         });
       }
+      if (!andRun) return;
+
+      const res = await fetch(`/api/workflows/${encodeURIComponent(target.key)}/runs`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ input }),
+      });
+      const started = (await res.json().catch(() => ({}))) as {
+        runId?: string;
+        state?: string;
+        error?: { message?: string };
+        message?: string;
+      };
+      if (!res.ok || !started.runId) {
+        setBanner({
+          signature,
+          tone: 'error',
+          message: `Saved as ${target.key}, but the run did not start: ${
+            started.error?.message ?? started.message ?? `error ${res.status}`
+          }`,
+        });
+        return;
+      }
+      setRunStart({
+        runId: started.runId,
+        workflowKey: target.key,
+        state: started.state ?? 'PENDING',
+        signature,
+      });
+      setBanner({
+        signature,
+        tone: 'success',
+        message: `Saved as ${target.key} (version ${target.version}). Run started.`,
+      });
     } catch (e) {
       setBanner({ signature, tone: 'error', message: e instanceof Error ? e.message : 'Network error' });
     } finally {
@@ -422,7 +558,7 @@ export default function WorkflowCanvas() {
                     ? `${totals.errors} ${totals.errors === 1 ? 'error' : 'errors'} to fix`
                     : totals.warnings > 0
                       ? `Ready · ${totals.warnings} ${totals.warnings === 1 ? 'note' : 'notes'}`
-                      : 'Ready to register'}
+                      : 'Ready to save'}
             </span>
           )}
           <Button
@@ -438,14 +574,29 @@ export default function WorkflowCanvas() {
           </Button>
           <Button
             size="sm"
-            variant="primary"
-            onClick={registerSpec}
-            pending={registering}
-            pendingLabel="Registering…"
+            onClick={() => void saveWorkflow(false)}
+            disabled={registering || blockReason !== null}
+            aria-describedby={blockReason ? 'save-block-reason' : undefined}
           >
-            Register workflow
+            Save
+          </Button>
+          <Button
+            size="sm"
+            variant="primary"
+            onClick={() => void saveWorkflow(true)}
+            pending={registering}
+            pendingLabel="Saving…"
+            disabled={blockReason !== null}
+            aria-describedby={blockReason ? 'save-block-reason' : undefined}
+          >
+            {saved?.signature === signature ? 'Run' : 'Save & Run'}
           </Button>
         </div>
+        {blockReason && stepCount > 0 && (
+          <p id="save-block-reason" className={s.blockReason}>
+            {blockReason}
+          </p>
+        )}
 
         {shownBanner && (
           <div
@@ -530,6 +681,20 @@ export default function WorkflowCanvas() {
         </div>
 
         {showPreview && <pre className={s.previewPane}>{JSON.stringify(spec, null, 2)}</pre>}
+
+        {stepCount > 0 && (
+          <RunPanel
+            view={runView}
+            rows={startRows}
+            values={runValues}
+            onValues={(next) => {
+              setRunValues(next);
+              setRunErrors({});
+            }}
+            errors={runErrors}
+            labels={stepNames}
+          />
+        )}
 
         <Dialog
           open={pendingTemplate !== null}

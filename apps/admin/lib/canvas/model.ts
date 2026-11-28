@@ -12,6 +12,8 @@ export interface CanvasNodeData {
   input?: unknown;
   /** Start node only: the run input rows that become the workflow `inputSchema`. */
   runInput?: RunInputRow[];
+  /** Overlay while a run is shown: the state of this step in that run (not part of the spec). */
+  runState?: string;
   [key: string]: unknown;
 }
 
@@ -71,6 +73,13 @@ export function pruneUndefined<T>(value: T): T {
 
 export const isStartNode = (n: CanvasNodeLike): boolean =>
   n.id === START_ID && n.data.capabilityType === START_CAPABILITY.type;
+
+/**
+ * Whether the canvas holds anything the user made: a step. The Start node every canvas begins with (and
+ * an empty canvas right after a load) count as empty, so a template can replace them without asking;
+ * a canvas with any step is never replaced without asking.
+ */
+export const hasUserContent = (nodes: CanvasNodeLike[]): boolean => nodes.some((n) => !isStartNode(n));
 
 /** Steps that nothing leads into: the Start node is connected to each of them. */
 export function entryNodeIds(nodes: CanvasNodeLike[], edges: CanvasEdgeLike[]): string[] {

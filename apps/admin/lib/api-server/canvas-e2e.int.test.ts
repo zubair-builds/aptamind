@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { autoWireNode } from '../canvas/bindings';
 import { buildSpec, type CanvasNodeData } from '../canvas/model';
+import { applyDetail, buildRunInput, isTerminalRun, startView, type RunDetailLike } from '../canvas/run';
 import { startNodeData } from '../canvas/templates';
 import type { CanvasCapability, CanvasIssue } from '../canvas/types';
 import { type ApiHarness, startApiHarness } from './market-test-harness';
@@ -57,6 +58,69 @@ function canvasGraph(title: string) {
 }
 
 describe('canvas end to end', () => {
+  it('Save & Run as the canvas does it: typed run input, registered, run started, polled to the end', async () => {
+    const { spec } = canvasGraph('E2E save and run');
+    const rows = [{ name: 'csv', type: 'string' as const, required: true }];
+    expect(buildRunInput(rows, {})).toMatchObject({ ok: false, errors: { csv: 'This is required.' } });
+    const built = buildRunInput(rows, { csv: 'Name,City\nAcme,London\nBeta,Leeds\n' });
+    if (!built.ok) throw new Error('run input should be valid');
+
+    const created = await h.post('/api/workflows', spec);
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    const key = (created.body as { key: string }).key;
+    const started = await h.post(`/api/workflows/${key}/runs`, { input: built.input });
+    expect(started.status).toBe(202);
+    const { runId, state } = started.body as { runId: string; state: string };
+
+    // Poll the way the panel does, until the run is over.
+    let view = startView(runId, key, state, Date.now());
+    const seen = new Set<string>();
+    for (let i = 0; i < 60 && !isTerminalRun(view.state); i += 1) {
+      const detail = (await h.get(`/api/runs/${runId}`)).body as RunDetailLike;
+      view = applyDetail(view, detail, Date.now());
+      seen.add(view.state);
+      if (!isTerminalRun(view.state)) await new Promise((r) => setTimeout(r, 100));
+    }
+    expect(view.state).toBe('COMPLETED');
+    expect(view.failedNodeIds).toEqual([]);
+    expect(view.nodes).toEqual({ start: 'COMPLETED', csv: 'COMPLETED', map: 'COMPLETED', keep: 'COMPLETED' });
+
+    const listed = (await h.get(`/api/runs?workflowKey=${key}`)).body as {
+      items: Array<{ _id: string; labels?: Record<string, string> }>;
+    };
+    expect(listed.items.find((r) => r._id === runId)?.labels).toMatchObject({ origin: 'canvas' });
+    const workflow = await h.get(`/api/workflows/${key}`);
+    expect(workflow.status).toBe(200);
+  });
+
+  it('refuses to save the same key twice, so the canvas runs a saved graph without saving it again', async () => {
+    const { spec } = canvasGraph('E2E saved once');
+    expect((await h.post('/api/workflows', spec)).status).toBe(201);
+    const again = await h.post('/api/workflows', spec);
+    expect(again.status).toBe(409);
+    expect(JSON.stringify(again.body)).toMatch(/already exists/);
+    expect(
+      (await h.post(`/api/workflows/${spec.key}/runs`, { input: { csv: 'Name,City\nA,B\n' } })).status,
+    ).toBe(202);
+  });
+
+  it('a failed run is reported with the failed step', async () => {
+    const { spec } = canvasGraph('E2E failing run');
+    expect((await h.post('/api/workflows', spec)).status).toBe(201);
+    // A run without the input the Parse CSV step reads (the canvas would not start it) fails at that step.
+    const started = await h.post(`/api/workflows/${spec.key}/runs`, { input: {} });
+    const { runId, state } = started.body as { runId: string; state: string };
+    let view = startView(runId, spec.key, state, Date.now());
+    for (let i = 0; i < 60 && !isTerminalRun(view.state); i += 1) {
+      view = applyDetail(view, (await h.get(`/api/runs/${runId}`)).body as RunDetailLike, Date.now());
+      if (!isTerminalRun(view.state)) await new Promise((r) => setTimeout(r, 100));
+    }
+    expect(view.state).toBe('FAILED');
+    expect(view.failedNodeIds).toEqual(['csv']);
+    expect(view.nodes).toMatchObject({ start: 'COMPLETED', csv: 'FAILED' });
+    expect(view.errors.csv).toMatch(/Provide exactly one of artifact or text/);
+  });
+
   it('auto-wires the connections and emits Start, run input schema and bindings', () => {
     const { spec } = canvasGraph('E2E wiring');
     expect(spec.inputSchema).toEqual({
