@@ -244,6 +244,22 @@
     color: var(--tone-danger-fg);
   }
 
+  .runOk {
+    background: var(--tone-success-bg);
+    color: var(--tone-success-fg);
+  }
+
+  .runLive {
+    background: var(--tone-info-bg);
+    color: var(--tone-info-fg);
+  }
+
+  .blockReason {
+    margin: 0;
+    font-size: var(--text-sm);
+    color: var(--text-secondary);
+  }
+
   .badgeWarn {
     background: var(--tone-warning-bg);
     color: var(--tone-warning-fg);

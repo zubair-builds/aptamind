@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   buildSpec,
   countByLevel,
+  hasUserContent,
   issuesAt,
   issuesForNode,
   pathInNode,
@@ -121,6 +122,16 @@ describe('buildSpec with a Start node', () => {
       { from: 'g', to: 'y', when: { branch: 'true' } },
       { from: 'g', to: 'n' },
     ]);
+  });
+});
+
+describe('hasUserContent', () => {
+  it('counts a step, not the Start node or an empty canvas', () => {
+    const start = { id: 'start', data: data({ capabilityType: 'core.manual_trigger', config: {} }) };
+    expect(hasUserContent([])).toBe(false);
+    expect(hasUserContent([start])).toBe(false);
+    expect(hasUserContent([start, { id: 'a', data: data() }])).toBe(true);
+    expect(hasUserContent([{ id: 'a', data: data() }])).toBe(true);
   });
 });
 

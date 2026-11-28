@@ -478,11 +478,17 @@ workstreams:
       - {
           id: PR-3,
           title: 'Input bindings, visible Start node, run input',
-          status: in_progress,
-          branch: feat/canvas-bindings,
+          status: merged,
           pr: 45,
+          merge_sha: 42e751e,
         }
-      - { id: PR-4, title: 'Save & Run, Runs link, live node status', status: planned }
+      - {
+          id: PR-4,
+          title: 'Save & Run, Runs link, live node status',
+          status: in_progress,
+          branch: feat/canvas-save-run,
+          pr: 46,
+        }
       - { id: PR-5, title: 'UX fixes (delete, layout, key/title, tokens)', status: planned }
       - {
           id: PR-6,

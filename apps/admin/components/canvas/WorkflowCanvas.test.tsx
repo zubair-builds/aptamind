@@ -38,7 +38,7 @@ vi.mock('@xyflow/react', () => {
       onNodesChange,
       children,
     }: {
-      nodes: Array<{ id: string; type?: string; data: { label: string } }>;
+      nodes: Array<{ id: string; type?: string; data: { label: string; runState?: string } }>;
       edges: typeof flow.edges;
       onConnect: typeof flow.connect;
       onEdgesChange: typeof flow.changeEdges;
@@ -52,7 +52,7 @@ vi.mock('@xyflow/react', () => {
       return (
         <div data-testid="flow">
           {nodes.map((n) => (
-            <div key={n.id} data-node={n.id} data-type={n.type}>
+            <div key={n.id} data-node={n.id} data-type={n.type} data-run-state={n.data.runState}>
               {n.data.label}
             </div>
           ))}
@@ -147,11 +147,27 @@ const CAPS = [
 type Call = { url: string; method: string; body?: string };
 let calls: Call[];
 let registerResponse: () => Response;
+let runResponse: () => Response;
+let runDetail: () => Response;
+let validateIssues: unknown[];
 
 beforeEach(() => {
   calls = [];
+  validateIssues = [];
   registerResponse = () =>
     new Response(JSON.stringify({ key: 'canvas.x', version: 1, created: true }), { status: 201 });
+  runResponse = () => new Response(JSON.stringify({ runId: 'run_1', state: 'PENDING' }), { status: 202 });
+  runDetail = () =>
+    new Response(
+      JSON.stringify({
+        run: { state: 'COMPLETED', failedNodeIds: [] },
+        nodes: [
+          { nodeId: 'start', nodeRun: { state: 'COMPLETED' } },
+          { nodeId: 'parse_csv_1', nodeRun: { state: 'COMPLETED' } },
+        ],
+      }),
+      { status: 200 },
+    );
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {
@@ -159,8 +175,12 @@ beforeEach(() => {
       if (url === '/api/canvas/capabilities')
         return new Response(JSON.stringify({ enabled: true, items: CAPS }), { status: 200 });
       if (url === '/api/workflows/validate')
-        return new Response(JSON.stringify({ ok: true, issues: [] }), { status: 200 });
+        return new Response(JSON.stringify({ ok: validateIssues.length === 0, issues: validateIssues }), {
+          status: 200,
+        });
       if (url === '/api/workflows') return registerResponse();
+      if (url === '/api/workflows/canvas.x/runs') return runResponse();
+      if (url === '/api/runs/run_1') return runDetail();
       return new Response('{}', { status: 404 });
     }),
   );
@@ -201,7 +221,7 @@ describe('WorkflowCanvas banner', () => {
       );
     await loaded();
     fireEvent.click(screen.getByRole('button', { name: 'Add step: Map Fields' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Register workflow' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toContain('Workflow is invalid: nope');
 
@@ -213,10 +233,10 @@ describe('WorkflowCanvas banner', () => {
   it('clears a success banner when a step is added', async () => {
     await loaded();
     fireEvent.click(screen.getByRole('button', { name: 'Add step: Map Fields' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Register workflow' }));
-    await screen.findByText(/Registered as canvas\.x/);
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await screen.findByText(/Saved as canvas\.x/);
     fireEvent.click(screen.getByRole('button', { name: 'Add step: Parse CSV' }));
-    await waitFor(() => expect(screen.queryByText(/Registered as canvas\.x/)).toBeNull());
+    await waitFor(() => expect(screen.queryByText(/Saved as canvas\.x/)).toBeNull());
   });
 });
 
@@ -480,15 +500,16 @@ describe('WorkflowCanvas review fixes', () => {
     expect(screen.getByText('Checking…')).toBeTruthy();
   });
 
-  it('refuses to register or export while a field holds JSON it could not use, and sends nothing', async () => {
+  it('refuses to save or export while a field holds JSON it could not use, and sends nothing', async () => {
     await loaded();
     addStep('Parse CSV');
     const raw = screen.getByLabelText('Input (JSON)') as HTMLTextAreaElement;
     fireEvent.change(raw, { target: { value: '{"text":' } });
     expect(screen.getByRole('alert').textContent).toMatch(/Not valid JSON/);
-    fireEvent.click(screen.getByRole('button', { name: 'Register workflow' }));
-    const banner = await screen.findAllByRole('alert');
-    expect(banner.map((b) => b.textContent).join(' ')).toMatch(/registering|can't be used|fix the field/i);
+    // Saving is off, and says why; nothing is sent.
+    expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: 'Save & Run' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(document.getElementById('save-block-reason')?.textContent).toMatch(/not valid before saving/);
     expect(calls.some((c) => c.url === '/api/workflows' && c.method === 'POST')).toBe(false);
 
     // Export is refused the same way: no file is made.
@@ -500,11 +521,11 @@ describe('WorkflowCanvas review fixes', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Export spec' }));
     expect(createUrl).not.toHaveBeenCalled();
 
-    // Back to valid JSON: registering goes through.
+    // Back to valid JSON: saving goes through.
     fireEvent.change(raw, { target: { value: '{"text":"a,b"}' } });
     await waitFor(() => expect(screen.queryByText(/Not valid JSON/)).toBeNull());
-    fireEvent.click(screen.getByRole('button', { name: 'Register workflow' }));
-    await screen.findByText(/Registered as canvas\.x/);
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await screen.findByText(/Saved as canvas\.x/);
     expect(calls.some((c) => c.url === '/api/workflows' && c.method === 'POST')).toBe(true);
   });
 
@@ -546,5 +567,187 @@ describe('WorkflowCanvas review fixes', () => {
     fireEvent.click(screen.getByRole('button', { name: 'HTTP + CSV → Map fields' }));
     expect(screen.queryByText('Replace the current canvas?')).toBeNull();
     expect(document.querySelectorAll('[data-node]').length).toBe(4);
+  });
+});
+
+const posts = (url: string) => calls.filter((c) => c.url === url && c.method === 'POST');
+const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+
+describe('WorkflowCanvas Save & Run', () => {
+  it('saves, starts a run, links to it and shows each step state on the nodes', async () => {
+    await loaded();
+    addStep('Parse CSV');
+    click('Save & Run');
+    await screen.findByText(/Saved as canvas\.x \(version 1\)\. Run started\./);
+
+    expect(posts('/api/workflows')).toHaveLength(1);
+    const run = posts('/api/workflows/canvas.x/runs');
+    expect(run).toHaveLength(1);
+    expect(JSON.parse(run[0]!.body ?? '{}')).toEqual({ input: {} });
+
+    const panel = screen.getByRole('region', { name: 'Run' });
+    expect(
+      (
+        (await within(panel).findByRole('link', { name: 'Open run in Runs' })) as HTMLAnchorElement
+      ).getAttribute('href'),
+    ).toBe('/runs/run_1');
+    expect(
+      (within(panel).getByRole('link', { name: 'View workflow' }) as HTMLAnchorElement).getAttribute('href'),
+    ).toBe('/workflows/canvas.x');
+    await waitFor(() =>
+      expect(document.querySelector('[data-node="parse_csv_1"]')?.getAttribute('data-run-state')).toBe(
+        'COMPLETED',
+      ),
+    );
+    expect(document.querySelector('[data-node="start"]')?.getAttribute('data-run-state')).toBe('COMPLETED');
+  });
+
+  it('hides the step states once the graph changes, and runs a graph that is already saved without saving it again', async () => {
+    await loaded();
+    addStep('Parse CSV');
+    click('Save & Run');
+    await waitFor(() =>
+      expect(document.querySelector('[data-node="parse_csv_1"]')?.getAttribute('data-run-state')).toBe(
+        'COMPLETED',
+      ),
+    );
+
+    // The same graph: the button says Run and only starts a run.
+    click('Run');
+    await waitFor(() => expect(posts('/api/workflows/canvas.x/runs')).toHaveLength(2));
+    expect(posts('/api/workflows')).toHaveLength(1);
+
+    fireEvent.change(screen.getByLabelText('Workflow name'), { target: { value: 'Another name' } });
+    await waitFor(() =>
+      expect(document.querySelector('[data-node="parse_csv_1"]')?.getAttribute('data-run-state')).toBeNull(),
+    );
+    expect(screen.getByRole('button', { name: 'Save & Run' })).toBeTruthy();
+  });
+
+  it('asks for the run input first: nothing is saved until a required value is filled in, then it is sent typed', async () => {
+    await loaded();
+    addStep('Parse CSV');
+    selectNode('start', ['parse_csv_1']);
+    const start = screen.getByRole('complementary', { name: 'Start settings' });
+    fireEvent.click(within(start).getByRole('button', { name: 'Add input' }));
+    fireEvent.change(within(start).getByLabelText('Name'), { target: { value: 'limit' } });
+    fireEvent.change(within(start).getByLabelText('Type'), { target: { value: 'integer' } });
+    fireEvent.click(within(start).getByLabelText('Required'));
+
+    click('Save & Run');
+    expect(await screen.findByText('This is required.')).toBeTruthy();
+    expect(posts('/api/workflows')).toHaveLength(0);
+
+    const panel = screen.getByRole('region', { name: 'Run' });
+    fireEvent.change(within(panel).getByLabelText(/limit/), { target: { value: '2.5' } });
+    expect(screen.queryByText('This is required.')).toBeNull();
+    click('Save & Run');
+    expect(await screen.findByText('Enter a whole number.')).toBeTruthy();
+    expect(posts('/api/workflows')).toHaveLength(0);
+
+    fireEvent.change(within(panel).getByLabelText(/limit/), { target: { value: '7' } });
+    click('Save & Run');
+    await screen.findByText(/Run started\./);
+    expect(JSON.parse(posts('/api/workflows/canvas.x/runs')[0]!.body ?? '{}')).toEqual({
+      input: { limit: 7 },
+    });
+  });
+
+  it('maps a refused save onto the steps and starts no run', async () => {
+    const issues = [
+      {
+        nodeId: 'map_fields_1',
+        path: 'nodes.1.config.mapping',
+        message: 'Mapping is empty',
+        level: 'error',
+        code: 'invalid_config',
+      },
+    ];
+    // Once the server has refused it, its own check says the same.
+    registerResponse = () => {
+      validateIssues = issues;
+      return new Response(
+        JSON.stringify({
+          error: {
+            code: 'validation_error',
+            message: 'Workflow is invalid: Mapping is empty',
+            issues,
+          },
+        }),
+        { status: 400 },
+      );
+    };
+    await loaded();
+    addStep('Map Fields');
+    click('Save & Run');
+    expect(await screen.findByText(/Workflow is invalid/)).toBeTruthy();
+    expect(posts('/api/workflows/canvas.x/runs')).toHaveLength(0);
+    const panel = screen.getByRole('complementary', { name: 'Step settings' });
+    expect(await within(panel).findByText('Mapping is empty')).toBeTruthy();
+    // Now the graph is known to be wrong: saving is off and says why.
+    expect((screen.getByRole('button', { name: 'Save & Run' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(document.getElementById('save-block-reason')?.textContent).toMatch(/Fix the error/);
+  });
+
+  it('says so when the run does not start, after the save went through', async () => {
+    runResponse = () =>
+      new Response(JSON.stringify({ error: { code: 'bad_request', message: 'Run input is invalid' } }), {
+        status: 400,
+      });
+    await loaded();
+    addStep('Parse CSV');
+    click('Save & Run');
+    expect((await screen.findByRole('alert')).textContent).toMatch(
+      /Saved as canvas\.x, but the run did not start: Run input is invalid/,
+    );
+    // The graph is saved: the next click only retries the run.
+    click('Run');
+    await waitFor(() => expect(posts('/api/workflows/canvas.x/runs')).toHaveLength(2));
+    expect(posts('/api/workflows')).toHaveLength(1);
+  });
+
+  it('only saves with Save, and offers nothing to save on an empty canvas', async () => {
+    await loaded();
+    expect(screen.queryByRole('region', { name: 'Run' })).toBeNull();
+    addStep('Parse CSV');
+    click('Save');
+    await screen.findByText(/Saved as canvas\.x \(version 1\)\./);
+    expect(posts('/api/workflows/canvas.x/runs')).toHaveLength(0);
+    click('Save');
+    await screen.findByText(/Already saved as canvas\.x/);
+    expect(posts('/api/workflows')).toHaveLength(1);
+  });
+});
+
+describe('WorkflowCanvas template replace prompt', () => {
+  const T1 = 'HTTP + CSV → Map fields';
+  const T2 = 'CSV → For each row';
+
+  it('always asks when the canvas holds a step the user added, whichever template is chosen', async () => {
+    await loaded();
+    addStep('Parse CSV');
+    for (const name of [T1, T2]) {
+      fireEvent.click(screen.getByRole('button', { name }));
+      expect(await screen.findByText('Replace the current canvas?')).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: 'Keep my canvas' }));
+      await waitFor(() => expect(screen.queryByText('Replace the current canvas?')).toBeNull());
+      expect(document.querySelector('[data-node="parse_csv_1"]')).toBeTruthy(); // never replaced unasked
+    }
+  });
+
+  it('does not ask on the default canvas (nothing but Start), as on a fresh load', async () => {
+    await loaded();
+    // A fresh load holds nothing.
+    fireEvent.click(screen.getByRole('button', { name: T1 }));
+    expect(screen.queryByText('Replace the current canvas?')).toBeNull();
+    expect(document.querySelector('[data-node="start"]')).toBeTruthy();
+  });
+
+  it('asks again for a template that was loaded and then changed by the user', async () => {
+    await loaded();
+    fireEvent.click(screen.getByRole('button', { name: T1 }));
+    addStep('Parse CSV');
+    fireEvent.click(screen.getByRole('button', { name: T2 }));
+    expect(await screen.findByText('Replace the current canvas?')).toBeTruthy();
   });
 });
