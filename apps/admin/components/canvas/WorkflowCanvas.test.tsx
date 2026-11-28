@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { useState, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PALETTE_TYPES } from '@/lib/canvas/palette';
-import type { CanvasCapability } from '@/lib/canvas/types';
+import type { CanvasCapability, JsonSchema } from '@/lib/canvas/types';
 
 // React Flow needs layout APIs happy-dom lacks; the graph state hooks are what the canvas uses.
 // What a test needs of the graph: the callbacks the canvas gave React Flow (connect, select).
@@ -83,7 +83,7 @@ const cap = (
   title: string,
   stage: CanvasCapability['stage'],
   configSchema = {},
-  io: { inputSchema?: object; outputSchema?: object } = {},
+  io: { inputSchema?: JsonSchema; outputSchema?: JsonSchema } = {},
 ): CanvasCapability => ({
   type,
   version: 1,
@@ -300,5 +300,241 @@ describe('WorkflowCanvas templates', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Replace with template' }));
     expect(document.querySelectorAll('[data-node]').length).toBe(4);
     expect((screen.getByLabelText('Workflow name') as HTMLInputElement).value).toBe('My own title');
+  });
+});
+
+const validateBodies = () =>
+  calls
+    .filter((c) => c.url === '/api/workflows/validate')
+    .map(
+      (c) =>
+        JSON.parse(c.body ?? '{}') as {
+          nodes: Array<{ id: string; input: Record<string, unknown> }>;
+          edges: Array<Record<string, unknown>>;
+          inputSchema?: unknown;
+        },
+    );
+
+const addStep = (name: string) => fireEvent.click(screen.getByRole('button', { name: `Add step: ${name}` }));
+const selectNode = (id: string, others: string[]) =>
+  act(() => {
+    flow.changeNodes?.([
+      ...others.map((o) => ({ type: 'select', id: o, selected: false })),
+      { type: 'select', id, selected: true },
+    ]);
+  });
+
+describe('WorkflowCanvas Start node and bindings', () => {
+  it('adds the Start node with the first step, and sends it with its run input', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    await loaded();
+    expect(document.querySelector('[data-node="start"]')).toBeNull();
+    addStep('Parse CSV');
+    expect(document.querySelector('[data-node="start"]')?.getAttribute('data-type')).toBe('start');
+    expect(document.querySelectorAll('[data-node]').length).toBe(2);
+
+    selectNode('start', ['parse_csv_1']);
+    const start = screen.getByRole('complementary', { name: 'Start settings' });
+    fireEvent.click(within(start).getByRole('button', { name: 'Add input' }));
+    fireEvent.change(within(start).getByLabelText('Name'), { target: { value: 'csv' } });
+    fireEvent.click(within(start).getByLabelText('Required'));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(600);
+    });
+    const body = validateBodies().at(-1)!;
+    expect(body.nodes[0]).toMatchObject({ id: 'start', input: { payload: { $ref: 'run.input' } } });
+    expect(body.inputSchema).toEqual({
+      type: 'object',
+      properties: { csv: { type: 'string' } },
+      required: ['csv'],
+    });
+    expect(body.edges).toContainEqual({ from: 'start', to: 'parse_csv_1' });
+  });
+
+  it('offers run input as a source to every step, bound with a $ref', async () => {
+    await loaded();
+    addStep('Parse CSV');
+    selectNode('start', ['parse_csv_1']);
+    const start = screen.getByRole('complementary', { name: 'Start settings' });
+    fireEvent.click(within(start).getByRole('button', { name: 'Add input' }));
+    fireEvent.change(within(start).getByLabelText('Name'), { target: { value: 'csv' } });
+    selectNode('parse_csv_1', ['start']);
+    const select = screen.getByLabelText('Text source') as HTMLSelectElement;
+    expect([...select.querySelectorAll('optgroup')].map((g) => g.label)).toEqual(['Run input']);
+    fireEvent.change(select, { target: { value: 'ref:run.input.csv' } });
+    expect(
+      within(screen.getByRole('complementary', { name: 'Step settings' })).getByText('run.input.csv'),
+    ).toBeTruthy();
+  });
+
+  it('wires a connection from what is upstream and offers only upstream steps as sources', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    await loaded();
+    addStep('Parse CSV');
+    addStep('Map Fields');
+    // Before the connection: nothing upstream of Map Fields.
+    let select = screen.getByLabelText('Records source') as HTMLSelectElement;
+    expect(select.value).toBe('unbound');
+    expect(select.querySelectorAll('optgroup')).toHaveLength(0);
+
+    act(() => flow.connect?.({ source: 'parse_csv_1', target: 'map_fields_2' }));
+    select = screen.getByLabelText('Records source') as HTMLSelectElement;
+    expect(select.value).toBe('ref:nodes.parse_csv_1.output.records');
+    expect([...select.querySelectorAll('optgroup')].map((g) => g.label)).toEqual(['Parse CSV']);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(600);
+    });
+    const map = validateBodies()
+      .at(-1)!
+      .nodes.find((n) => n.id === 'map_fields_2');
+    expect(map?.input).toEqual({ records: { $ref: 'nodes.parse_csv_1.output.records' } });
+
+    // The upstream step cannot read from a step after it.
+    selectNode('parse_csv_1', ['map_fields_2', 'start']);
+    const parseSource = screen.getByLabelText('Text source') as HTMLSelectElement;
+    expect(parseSource.querySelectorAll('optgroup')).toHaveLength(0);
+  });
+
+  it('drops a binding to a step that no longer leads into the step when the connection is removed', async () => {
+    await loaded();
+    addStep('Parse CSV');
+    addStep('Map Fields');
+    act(() => flow.connect?.({ source: 'parse_csv_1', target: 'map_fields_2' }));
+    expect((screen.getByLabelText('Records source') as HTMLSelectElement).value).toBe(
+      'ref:nodes.parse_csv_1.output.records',
+    );
+    const edge = flow.edges.find((e) => e.source === 'parse_csv_1');
+    act(() => flow.changeEdges?.([{ type: 'remove', id: edge!.id }]));
+    expect((screen.getByLabelText('Records source') as HTMLSelectElement).value).toBe('unbound');
+  });
+
+  it('gives each connection from an If its own branch and lets the user change it', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    await loaded();
+    addStep('If');
+    addStep('Parse CSV');
+    addStep('Map Fields');
+    act(() => flow.connect?.({ source: 'if_1', target: 'parse_csv_2' }));
+    act(() => flow.connect?.({ source: 'if_1', target: 'map_fields_3' }));
+    const own = flow.edges.filter((e) => e.source === 'if_1');
+    expect(own.map((e) => e.data?.branch)).toEqual(['true', 'false']);
+
+    selectNode('if_1', ['start', 'parse_csv_2', 'map_fields_3']);
+    act(() => {
+      flow.changeNodes?.([{ type: 'select', id: 'if_1', selected: false }]);
+      flow.changeEdges?.([{ type: 'select', id: own[1]!.id, selected: true }]);
+    });
+    const panel = screen.getByRole('complementary', { name: 'Connection settings' });
+    const branch = within(panel).getByLabelText('Follow when the branch is') as HTMLSelectElement;
+    expect(branch.value).toBe('false');
+    fireEvent.change(branch, { target: { value: 'true' } });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(600);
+    });
+    const edges = validateBodies().at(-1)!.edges;
+    expect(edges).toContainEqual({ from: 'if_1', to: 'map_fields_3', when: { branch: 'true' } });
+  });
+});
+
+describe('WorkflowCanvas review fixes', () => {
+  it("hides a step's issues from the last check as soon as the graph changes, until the new check arrives", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let answer = true;
+    (globalThis.fetch as ReturnType<typeof vi.fn>).mockImplementation(
+      async (url: string, init?: RequestInit) => {
+        calls.push({ url, method: init?.method ?? 'GET', body: init?.body as string | undefined });
+        if (url === '/api/canvas/capabilities')
+          return new Response(JSON.stringify({ enabled: true, items: CAPS }), { status: 200 });
+        if (!answer) return new Promise<Response>(() => undefined); // the next check is still running
+        return new Response(
+          JSON.stringify({
+            ok: false,
+            issues: [
+              {
+                nodeId: 'map_fields_1',
+                path: 'nodes.1.config.mapping',
+                message: 'Mapping is empty',
+                level: 'error',
+                code: 'invalid_config',
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      },
+    );
+    await loaded();
+    addStep('Map Fields');
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(600);
+    });
+    const panel = screen.getByRole('complementary', { name: 'Step settings' });
+    expect(await within(panel).findByText('Mapping is empty')).toBeTruthy();
+    expect(screen.getByText('1 error to fix')).toBeTruthy();
+
+    answer = false;
+    fireEvent.change(screen.getByLabelText('Workflow name'), { target: { value: 'Edited name' } });
+    expect(within(panel).queryByText('Mapping is empty')).toBeNull();
+    expect(screen.queryByText('1 error to fix')).toBeNull();
+    expect(screen.getByText('Checking…')).toBeTruthy();
+  });
+
+  it('refuses to register or export while a field holds JSON it could not use, and sends nothing', async () => {
+    await loaded();
+    addStep('Parse CSV');
+    const raw = screen.getByLabelText('Input (JSON)') as HTMLTextAreaElement;
+    fireEvent.change(raw, { target: { value: '{"text":' } });
+    expect(screen.getByRole('alert').textContent).toMatch(/Not valid JSON/);
+    fireEvent.click(screen.getByRole('button', { name: 'Register workflow' }));
+    const banner = await screen.findAllByRole('alert');
+    expect(banner.map((b) => b.textContent).join(' ')).toMatch(/registering|can't be used|fix the field/i);
+    expect(calls.some((c) => c.url === '/api/workflows' && c.method === 'POST')).toBe(false);
+
+    // Back to valid JSON: registering goes through.
+    fireEvent.change(raw, { target: { value: '{"text":"a,b"}' } });
+    await waitFor(() => expect(screen.queryByText(/Not valid JSON/)).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: 'Register workflow' }));
+    await screen.findByText(/Registered as canvas\.x/);
+    expect(calls.some((c) => c.url === '/api/workflows' && c.method === 'POST')).toBe(true);
+  });
+
+  it('asks before switching from one template to another, every time', async () => {
+    await loaded();
+    const first = 'HTTP + CSV → Map fields';
+    const second = 'CSV → For each row';
+    fireEvent.click(screen.getByRole('button', { name: first }));
+    expect(screen.queryByRole('button', { name: 'Replace with template' })).toBeNull(); // empty canvas: no question
+    const names = () =>
+      [...document.querySelectorAll('[data-node]')].map((n) => n.getAttribute('data-node')).join(',');
+    const before = names();
+
+    fireEvent.click(screen.getByRole('button', { name: second }));
+    expect(await screen.findByText('Replace the current canvas?')).toBeTruthy();
+    expect(names()).toBe(before);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Keep my canvas' }));
+    await waitFor(() => expect(screen.queryByText('Replace the current canvas?')).toBeNull());
+    expect(names()).toBe(before);
+
+    fireEvent.click(screen.getByRole('button', { name: second }));
+    expect(await screen.findByText('Replace the current canvas?')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Replace with template' }));
+    await waitFor(() => expect(screen.queryByText('Replace the current canvas?')).toBeNull());
+    expect(names()).not.toBe(before);
+
+    fireEvent.click(screen.getByRole('button', { name: first }));
+    expect(await screen.findByText('Replace the current canvas?')).toBeTruthy();
+  });
+
+  it('counts only steps, not the Start node, when deciding whether the canvas is empty', async () => {
+    await loaded();
+    addStep('Parse CSV');
+    const edge = document.querySelector('[data-node="parse_csv_1"]');
+    expect(edge).toBeTruthy();
+    // Removing the only step leaves just Start behind: the canvas counts as empty again, no question.
+    act(() => flow.changeNodes?.([{ type: 'remove', id: 'parse_csv_1' }]));
+    fireEvent.click(screen.getByRole('button', { name: 'HTTP + CSV → Map fields' }));
+    expect(screen.queryByText('Replace the current canvas?')).toBeNull();
+    expect(document.querySelectorAll('[data-node]').length).toBe(4);
   });
 });

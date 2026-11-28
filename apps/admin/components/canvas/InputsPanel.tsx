@@ -10,7 +10,7 @@ import {
   type BindingSource,
   type InputField,
 } from '@/lib/canvas/bindings';
-import { jsonText, parseJsonText } from '@/lib/canvas/form-schema';
+import { parseJsonText } from '@/lib/canvas/form-schema';
 import { issuesAt } from '@/lib/canvas/model';
 import type { CanvasIssue, JsonSchema } from '@/lib/canvas/types';
 import b from './bindings.module.css';

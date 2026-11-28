@@ -1,7 +1,7 @@
 'use client';
 
 import { fieldsFor, needsRawConfig } from '@/lib/canvas/form-schema';
-import { issuesAt, pathInNode, type CanvasNodeData } from '@/lib/canvas/model';
+import { pathInNode, type CanvasNodeData } from '@/lib/canvas/model';
 import type { CanvasCapability, CanvasIssue } from '@/lib/canvas/types';
 import s from './canvas.module.css';
 import type { BindingSource } from '@/lib/canvas/bindings';
