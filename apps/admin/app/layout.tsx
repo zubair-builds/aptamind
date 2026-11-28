@@ -8,6 +8,9 @@ import { Sidebar } from '@/components/shell/Sidebar';
 import { AuthChip, HealthNotice } from '@/components/shell/status';
 import { ToastProvider } from '@/components/ui/Toast';
 import { parseTheme, SIDEBAR_COOKIE, THEME_COOKIE } from '@/lib/preferences';
+import { authEnabled } from '@/lib/basic-auth';
+import { requireUserSession } from '@/lib/auth/session';
+import { headers } from 'next/headers';
 
 // Every page reads live operational data from the API: never prerender or cache.
 export const dynamic = 'force-dynamic';
@@ -20,6 +23,10 @@ export const metadata: Metadata = {
 
 /** `actions` is the parallel-route slot (app/@actions) rendered in the top bar. */
 export default async function RootLayout({ children, actions }: { children: ReactNode; actions: ReactNode }) {
+  if (authEnabled()) {
+    const pathname = (await headers()).get('x-aptamind-auth-path') ?? '';
+    if (pathname !== '/login') await requireUserSession(pathname || '/');
+  }
   const jar = await cookies();
   const theme = parseTheme(jar.get(THEME_COOKIE)?.value);
   return (

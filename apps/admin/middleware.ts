@@ -7,6 +7,33 @@ import { authEnabled, isAuthorized, isPublicPath } from '@/lib/basic-auth';
  * Server Components call the API in-process (lib/api.ts), so nothing loops back over the network.
  */
 export async function middleware(request: NextRequest) {
+  if (authEnabled()) {
+    const path = request.nextUrl.pathname;
+    if (
+      path === '/login' ||
+      path === '/health' ||
+      path === '/api/auth' ||
+      path.startsWith('/api/auth/') ||
+      path.startsWith('/_next/') ||
+      path === '/favicon.ico' ||
+      path === '/icon.svg'
+    ) {
+      const response = NextResponse.next();
+      response.headers.set('x-aptamind-auth-path', path);
+      return response;
+    }
+    const hasSessionCookie =
+      request.cookies.has('better-auth.session_token') ||
+      request.cookies.has('__Secure-better-auth.session_token');
+    if (hasSessionCookie) {
+      const response = NextResponse.next();
+      response.headers.set('x-aptamind-auth-path', path);
+      return response;
+    }
+    const login = new URL('/login', request.url);
+    login.searchParams.set('callbackUrl', request.nextUrl.pathname + request.nextUrl.search);
+    return NextResponse.redirect(login);
+  }
   const password = process.env.ADMIN_PASSWORD;
   if (!password) return NextResponse.next();
   if (isPublicPath(request.nextUrl.pathname, { authEnabled: authEnabled() })) return NextResponse.next();

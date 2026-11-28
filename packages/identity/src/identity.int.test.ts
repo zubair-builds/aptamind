@@ -73,6 +73,18 @@ describe('UsersService', () => {
     ).toBe('suspended');
   });
 
+  it('strict allowlist refuses unlisted verified accounts', async () => {
+    const s = new UsersService({
+      db: mongo.db,
+      client: mongo.client,
+      allowedEmails: ['allowed@example.com'],
+    });
+    await expect(
+      s.resolveSignIn({ authUserId: 'ba_denied', email: 'denied@example.com', emailVerified: true }),
+    ).resolves.toMatchObject({ outcome: 'unverified' });
+    expect(await s.findByEmail('denied@example.com')).toBeNull();
+  });
+
   it('ADMIN_EMAIL bootstraps once, only when no admin exists, even under concurrent sign-ins', async () => {
     const s = svc('owner@example.com');
     const results = await Promise.all(

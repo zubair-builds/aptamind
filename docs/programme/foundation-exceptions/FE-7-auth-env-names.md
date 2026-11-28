@@ -7,9 +7,9 @@ relayed by Manager).
 
 M-U2b (ADR-0022) mounts Better Auth at `/api/auth/*` behind a flag. Its settings come from the
 environment: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`,
-`ADMIN_EMAIL` and `AUTH_ENABLED`. Every other variable is declared and validated in
+`ADMIN_EMAIL`, `ALLOWED_EMAILS` and `AUTH_ENABLED`. Every other variable is declared and validated in
 `envSchema` (`.env.example` says "All variables are validated at startup by @aptamind/config"),
-but these six were not.
+but these names were not.
 
 ## Why a local fix is not enough
 
@@ -20,20 +20,21 @@ but these six were not.
 ## Packages affected
 
 - `packages/config` (frozen): `src/index.ts` `envSchema`.
-- `.env.example`: the six names, without values.
+- `.env.example`: the auth names, without values.
 - Consumers: `apps/admin` reads them from `process.env`, the same way it reads `ADMIN_PASSWORD`
   (admin may not depend on `config`); `@aptamind/identity/better-auth` builds Better Auth from
   them.
 
 ## Change
 
-Six fields are added to `envSchema`, all optional:
+Auth fields are added to `envSchema`:
 
 - `AUTH_ENABLED`: boolean (same parser as other flags), default `false`.
 - `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`: optional strings (blank = unset).
 - `BETTER_AUTH_SECRET`: optional, at least 32 characters when set.
 - `BETTER_AUTH_URL`: optional http(s) URL.
 - `ADMIN_EMAIL`: optional email.
+- `ALLOWED_EMAILS`: optional in the schema; required comma-separated emails when `AUTH_ENABLED=true`.
 
 ## Compatibility
 

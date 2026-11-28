@@ -3,6 +3,7 @@ import { Icon } from '@/components/ui/Icon';
 import { apiRequest } from '@/lib/api';
 import { fmtNum } from '@/lib/format';
 import { describeHealth, getApiHealth, HEALTH_LABEL, HEALTH_SHORT } from '@/lib/health';
+import { authEnabled } from '@/lib/basic-auth';
 import { HealthNoticeReset, HealthStrip } from './HealthStrip';
 import s from './Shell.module.css';
 
@@ -62,6 +63,14 @@ export async function HealthNotice() {
 
 /** Always-visible security marker: reflects whether basic auth (ADMIN_PASSWORD) is enforced. */
 export function AuthChip() {
+  if (authEnabled()) {
+    return (
+      <Link href="/settings/system#access" className={s.chip} title="Google sign-in is enabled">
+        <Icon name="lock" size={14} />
+        <span>Google sign-in</span>
+      </Link>
+    );
+  }
   const protectedByPassword = Boolean(process.env.ADMIN_PASSWORD);
   const label = protectedByPassword ? 'Internal · password protected' : 'Internal · no auth';
   const detail = protectedByPassword

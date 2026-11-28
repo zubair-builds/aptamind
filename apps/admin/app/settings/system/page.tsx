@@ -65,11 +65,11 @@ export default async function SystemPage({ searchParams }: { searchParams: Searc
       </Section>
       <Section title="Access" id="access">
         <p>
-          Internal operations tool. When <code>ADMIN_PASSWORD</code> is set, every page and every{' '}
-          <code>/api</code> route require HTTP basic auth (any username, the shared password); only{' '}
-          <code>/health</code> stays public. There are no per-user accounts: every signed-in visitor acts as
-          the internal operator. Without <code>ADMIN_PASSWORD</code> the admin is open, so keep it on a
-          private interface.
+          Internal operations tool. When <code>AUTH_ENABLED=true</code>, Google sign-in is required and{' '}
+          <code>ALLOWED_EMAILS</code> is a required comma-separated allowlist. Only verified Google accounts
+          on the allowlist can sign in. <code>ADMIN_EMAIL</code> must be in the allowlist when it is
+          configured. When user auth is off, <code>ADMIN_PASSWORD</code> remains the break-glass HTTP
+          basic-auth fallback.
         </p>
       </Section>
       {queues.ok ? (

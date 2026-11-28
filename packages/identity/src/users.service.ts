@@ -19,6 +19,7 @@ export interface UsersServiceOptions {
   clock?: Clock;
   /** Value of `ADMIN_EMAIL`: becomes the first admin on sign-in, only when no admin exists. */
   adminEmail?: string;
+  allowedEmails?: readonly string[];
   workspaceId?: string;
 }
 
@@ -55,6 +56,7 @@ export class UsersService {
   private readonly memberships: Collection<MembershipDoc>;
   private readonly clock: Clock;
   private readonly adminEmail?: string;
+  private readonly allowedEmails?: ReadonlySet<string>;
   private readonly workspaceId: string;
 
   constructor(private readonly opts: UsersServiceOptions) {
@@ -63,6 +65,8 @@ export class UsersService {
     this.memberships = opts.db.collection<MembershipDoc>(IDENTITY_COLLECTIONS.memberships);
     this.clock = opts.clock ?? systemClock;
     this.adminEmail = opts.adminEmail ? normaliseEmail(opts.adminEmail) : undefined;
+    this.allowedEmails =
+      opts.allowedEmails === undefined ? undefined : new Set(opts.allowedEmails.map(normaliseEmail));
     this.workspaceId = opts.workspaceId ?? DEFAULT_WORKSPACE_ID;
   }
 
@@ -203,6 +207,7 @@ export class UsersService {
     // Only a provider-verified email may claim a pre-approved record or the ADMIN_EMAIL bootstrap.
     if (profile.emailVerified !== true) return { outcome: 'unverified' };
     const email = normaliseEmail(profile.email);
+    if (this.allowedEmails && !this.allowedEmails.has(email)) return { outcome: 'unverified' };
     for (let attempt = 0; attempt < 3; attempt++) {
       const existing = await this.users.findOne({ email });
       if (existing) {
