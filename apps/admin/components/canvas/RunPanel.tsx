@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { StatusBadge } from '@/components/Badge';
 import { isTerminalRun, needsWorkerHint, type RunView } from '@/lib/canvas/run';
 import type { RunInputRow } from '@/lib/canvas/start';
@@ -108,6 +108,12 @@ export function RunPanel({
   const named = [...new Map(rows.filter((x) => x.name !== '').map((x) => [x.name, x])).values()];
   const live = view !== null && !isTerminalRun(view.state);
   const [now, setNow] = useState(() => Date.now());
+  const root = useRef<HTMLElement>(null);
+  const runId = view?.runId;
+  // A new run starts below the canvas: bring where it is into view.
+  useEffect(() => {
+    if (runId) root.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [runId]);
   useEffect(() => {
     if (!live) return;
     setNow(Date.now());
@@ -116,7 +122,7 @@ export function RunPanel({
   }, [live, view?.runId]);
 
   return (
-    <section aria-label="Run" className={r.panel}>
+    <section ref={root} aria-label="Run" className={r.panel}>
       <h2 className={r.title}>Run</h2>
       {named.length > 0 && (
         <fieldset className={r.inputs}>
