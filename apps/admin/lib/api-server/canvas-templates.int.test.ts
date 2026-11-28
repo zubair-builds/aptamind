@@ -49,6 +49,18 @@ describe('canvas templates against the real registry', () => {
     },
   );
 
+  it.each(TEMPLATES.map((t) => t.id))(
+    '%s starts from a Start step and passes data through bindings',
+    (id) => {
+      const spec = specOf(id);
+      expect(spec.nodes[0]).toMatchObject({ id: 'start', capability: { type: 'core.manual_trigger' } });
+      const refs = JSON.stringify(spec.nodes.slice(1).map((n) => n.input));
+      // Every step is fed by a reference (run input or an upstream step), never a hand-typed JSON blob.
+      expect(refs).toMatch(/"\$ref":"(run\.input|nodes\.)/);
+      for (const n of spec.nodes.slice(1)) expect(spec.edges.some((e) => e.to === n.id)).toBe(true);
+    },
+  );
+
   it('offers every palette capability the templates use, and no MCP step', () => {
     const types = new Set(caps.map((c) => c.type));
     for (const t of TEMPLATES) for (const n of t.nodes) expect(types.has(n.type)).toBe(true);

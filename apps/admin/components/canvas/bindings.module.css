@@ -1,0 +1,46 @@
+@layer components {
+  .refLine {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--space-4);
+    margin: 0;
+    font-size: var(--text-xs);
+    color: var(--text-secondary);
+  }
+
+  .refCode {
+    padding: 0 var(--space-4);
+    border-radius: var(--radius-sm);
+    background: var(--bg-subtle);
+    color: var(--text);
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    overflow-wrap: anywhere;
+  }
+
+  .required {
+    color: var(--text-secondary);
+    font-weight: var(--weight-regular);
+  }
+
+  .fieldTitle {
+    font-size: var(--text-sm);
+    color: var(--text);
+    font-weight: var(--weight-medium);
+  }
+
+  .rawBlock {
+    margin-top: var(--space-8);
+  }
+
+  .runRow {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: var(--space-6);
+    padding: var(--space-8);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius);
+    background: var(--bg-subtle);
+  }
+}

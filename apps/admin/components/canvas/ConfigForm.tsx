@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import type { BindingSource } from '@/lib/canvas/bindings';
 import { fieldsFor, needsRawConfig, setConfigField, type Field } from '@/lib/canvas/form-schema';
 import { issuesAt } from '@/lib/canvas/model';
 import type { CanvasCapability, CanvasIssue, JsonSchema } from '@/lib/canvas/types';
@@ -11,6 +12,7 @@ import { ForEachEditor } from './ForEachEditor';
 import { JsonField } from './JsonField';
 import { MapFieldsEditor } from './MapFieldsEditor';
 import s from './editors.module.css';
+import { useReportInvalid } from './validity';
 
 type Config = Record<string, unknown>;
 
@@ -101,6 +103,7 @@ function NumberInput({
     }
   }, [value]);
   const whole = field.kind === 'integer';
+  useReportInvalid(id, bad);
   return (
     <>
       <input
@@ -140,6 +143,7 @@ function NumberInput({
 }
 
 interface FieldCtx {
+  runInputSources: BindingSource[];
   capabilityType: string;
   capabilities: CanvasCapability[];
   issues: CanvasIssue[];
@@ -180,6 +184,7 @@ function FieldControl({
           onChange={onChange}
           issues={fieldIssues}
           capabilities={ctx.capabilities}
+          runInputSources={ctx.runInputSources}
           renderSettings={(capability, config, setConfig, issues) => (
             <ConfigForm
               schema={capability.configSchema}
@@ -188,6 +193,7 @@ function FieldControl({
               onChange={setConfig}
               issues={issues}
               capabilities={ctx.capabilities}
+              runInputSources={ctx.runInputSources}
               issuePrefix={`${ctx.issuePrefix}.body.config`}
             />
           )}
@@ -331,6 +337,7 @@ export function ConfigForm({
   issues,
   capabilities,
   issuePrefix = 'config',
+  runInputSources = [],
 }: {
   schema: JsonSchema | undefined;
   capabilityType: string;
@@ -340,6 +347,8 @@ export function ConfigForm({
   capabilities: CanvasCapability[];
   /** Where this config sits inside the node, for matching the server's issue paths. */
   issuePrefix?: string;
+  /** `run.input.<name>` sources for bindings inside a For Each body. */
+  runInputSources?: BindingSource[];
 }) {
   const idBase = useId();
   if (needsRawConfig(schema)) {
@@ -357,7 +366,7 @@ export function ConfigForm({
       />
     );
   }
-  const ctx: FieldCtx = { capabilityType, capabilities, issues, issuePrefix, top: true };
+  const ctx: FieldCtx = { capabilityType, capabilities, issues, issuePrefix, runInputSources, top: true };
   const fields = fieldsFor(schema);
   return (
     <div>

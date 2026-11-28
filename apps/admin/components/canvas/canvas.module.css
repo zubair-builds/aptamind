@@ -194,6 +194,11 @@
     outline-offset: 1px;
   }
 
+  .nodeStart {
+    border-left-color: var(--accent);
+    background: var(--bg-subtle);
+  }
+
   .stage-connect {
     border-left-color: var(--tone-info-dot);
   }

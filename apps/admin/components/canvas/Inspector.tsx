@@ -1,11 +1,14 @@
 'use client';
 
 import { fieldsFor, needsRawConfig } from '@/lib/canvas/form-schema';
-import { issuesAt, pathInNode, type CanvasNodeData } from '@/lib/canvas/model';
+import { pathInNode, type CanvasNodeData } from '@/lib/canvas/model';
 import type { CanvasCapability, CanvasIssue } from '@/lib/canvas/types';
 import s from './canvas.module.css';
+import type { BindingSource } from '@/lib/canvas/bindings';
+import { START_ID, type RunInputRow } from '@/lib/canvas/start';
 import { ConfigForm } from './ConfigForm';
-import { JsonField } from './JsonField';
+import { InputsPanel } from './InputsPanel';
+import { RunInputPanel } from './RunInputPanel';
 
 /** True when the form shows this issue next to its own field, so the summary need not repeat it. */
 function shownInline(issue: CanvasIssue, capability: CanvasCapability | undefined): boolean {
@@ -47,6 +50,8 @@ export function Inspector({
   capability,
   capabilities,
   issues,
+  sources,
+  runInputSources,
   onChange,
 }: {
   nodeId: string;
@@ -54,8 +59,13 @@ export function Inspector({
   capability: CanvasCapability | undefined;
   capabilities: CanvasCapability[];
   issues: CanvasIssue[];
+  /** Outputs of the steps upstream of this one (never a step that does not lead into it). */
+  sources: BindingSource[];
+  runInputSources: BindingSource[];
   onChange: (patch: Partial<CanvasNodeData>) => void;
 }) {
+  if (nodeId === START_ID && data.capabilityType === 'core.manual_trigger')
+    return <StartInspector data={data} issues={issues} onChange={onChange} />;
   const summary = issues.filter((i) => !shownInline(i, capability));
   return (
     <aside className={s.inspector} aria-label="Step settings">
@@ -88,17 +98,15 @@ export function Inspector({
       />
 
       <h3 className={s.section}>Input</h3>
-      <JsonField
-        id={`${nodeId}-input`}
-        label="Input (JSON)"
-        value={data.input}
+      <InputsPanel
+        idBase={`${nodeId}-input`}
+        schema={capability?.inputSchema}
+        input={data.input}
         onChange={(input) => onChange({ input })}
-        issues={issuesAt(issues, 'input')}
+        sources={[...sources, ...runInputSources]}
+        issues={issues}
+        sourceHint="Only steps connected into this one can be used. Steps run in the order of their connections."
       />
-      <p className={s.hint}>
-        Bind a value from an earlier step with {'{ "$ref": "nodes.<step id>.output.<path>" }'}. Steps run in
-        the order of their connections.
-      </p>
     </aside>
   );
 }
@@ -108,6 +116,86 @@ export function InspectorEmpty() {
   return (
     <aside className={s.inspector} aria-label="No step selected">
       <p className={s.hint}>Select a step on the canvas to edit its settings.</p>
+    </aside>
+  );
+}
+
+/** The Start node: where the workflow begins, and the values it is given when it runs. */
+function StartInspector({
+  data,
+  issues,
+  onChange,
+}: {
+  data: CanvasNodeData;
+  issues: CanvasIssue[];
+  onChange: (patch: Partial<CanvasNodeData>) => void;
+}) {
+  const rows: RunInputRow[] = data.runInput ?? [];
+  return (
+    <aside className={s.inspector} aria-label="Start settings">
+      <h2 className={s.inspectorTitle}>Start</h2>
+      <p className={s.inspectorMeta}>{START_ID} · core.manual_trigger</p>
+      <p className={s.hint}>
+        Every run begins here. It is connected to the first steps automatically and passes the run input on.
+      </p>
+      {issues.length > 0 && (
+        <>
+          <h3 className={s.section}>Issues</h3>
+          <IssueList issues={issues} />
+        </>
+      )}
+      <RunInputPanel rows={rows} onChange={(runInput) => onChange({ runInput })} />
+    </aside>
+  );
+}
+
+/** A selected connection: its branch when it leaves If or Switch, otherwise just the order it sets. */
+export function EdgeInspector({
+  from,
+  to,
+  branches,
+  branch,
+  onBranch,
+}: {
+  from: string;
+  to: string;
+  /** Branches the source step can follow; undefined when it does not branch. */
+  branches: string[] | undefined;
+  branch: string | undefined;
+  onBranch: (branch: string | undefined) => void;
+}) {
+  return (
+    <aside className={s.inspector} aria-label="Connection settings">
+      <h2 className={s.inspectorTitle}>Connection</h2>
+      <p className={s.inspectorMeta}>
+        {from} → {to}
+      </p>
+      {branches ? (
+        <label className={s.nodeField}>
+          <span>Follow when the branch is</span>
+          <select
+            value={branch ?? ''}
+            onChange={(e) => onBranch(e.target.value === '' ? undefined : e.target.value)}
+          >
+            <option value="">Always (no condition)</option>
+            {branches.map((b) => (
+              <option key={b} value={b}>
+                {b}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : (
+        <p className={s.hint}>
+          This connection sets the order: {to} runs after {from}. Data moves through the bindings in each
+          step's input.
+        </p>
+      )}
+      {branches && (
+        <p className={s.hint}>
+          Give every connection leaving this step a branch, or the ones without will always run.
+        </p>
+      )}
     </aside>
   );
 }

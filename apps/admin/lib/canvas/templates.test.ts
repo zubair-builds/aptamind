@@ -37,6 +37,19 @@ describe('templates', () => {
       expect((n.config.scope as { allowedHosts: string[] }).allowedHosts.length).toBeGreaterThan(0);
   });
 
+  it.each(TEMPLATES)('$id has a Start node and its run input is declared in the input schema', (t) => {
+    const inst = instantiateTemplate(t, caps);
+    expect(inst.nodes[0]).toMatchObject({ id: 'start', data: { capabilityType: 'core.manual_trigger' } });
+    const spec = buildSpec(inst.title, inst.nodes, inst.edges);
+    expect(spec.nodes[0]).toMatchObject({ id: 'start', capability: { type: 'core.manual_trigger' } });
+    // Every run.input name a step reads is declared, so validation raises no unknown_run_input warning.
+    const used = [
+      ...JSON.stringify(spec.nodes.map((n) => n.input)).matchAll(/run\.input\.([A-Za-z0-9_-]+)/g),
+    ].map((m) => m[1]);
+    const declared = Object.keys((spec.inputSchema as { properties?: object } | undefined)?.properties ?? {});
+    for (const name of used) expect(declared).toContain(name);
+  });
+
   it('has distinct ids and titles', () => {
     expect(new Set(TEMPLATES.map((t) => t.id)).size).toBe(TEMPLATES.length);
     expect(new Set(TEMPLATES.map((t) => t.title)).size).toBe(TEMPLATES.length);

@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Background,
   BackgroundVariant,
@@ -21,10 +21,13 @@ import {
 import '@xyflow/react/dist/style.css';
 import { Button } from '@/components/ui/Button';
 import { Dialog } from '@/components/ui/Dialog';
+import { autoWireNode, reconcileBindings, runInputSources, stepSources } from '@/lib/canvas/bindings';
+import { branchesOf, nextBranch } from '@/lib/canvas/branches';
 import {
   DEFAULT_TITLE,
   buildSpec,
   countByLevel,
+  entryNodeIds,
   issuesForNode,
   issuesWithoutNode,
   specSignature,
@@ -32,12 +35,14 @@ import {
   type Banner,
   type CanvasNodeData,
 } from '@/lib/canvas/model';
+import { START_ID } from '@/lib/canvas/start';
 import { initialConfig } from '@/lib/canvas/palette';
-import { TEMPLATES, instantiateTemplate, type CanvasTemplate } from '@/lib/canvas/templates';
+import { TEMPLATES, instantiateTemplate, startNodeData, type CanvasTemplate } from '@/lib/canvas/templates';
 import type { CanvasCapability, CanvasIssue } from '@/lib/canvas/types';
 import s from './canvas.module.css';
-import { Inspector, InspectorEmpty } from './Inspector';
+import { EdgeInspector, Inspector, InspectorEmpty } from './Inspector';
 import { Palette } from './Palette';
+import { InvalidFieldsProvider } from './validity';
 
 type CanvasNode = Node<CanvasNodeData & { errors?: number; warnings?: number }>;
 
@@ -68,7 +73,31 @@ function StepNode({ data, selected }: NodeProps<CanvasNode>) {
   );
 }
 
-const nodeTypes: NodeTypes = { step: StepNode };
+/** The Start node: where every run begins. It has an output only and cannot be deleted. */
+function StartNode({ data, selected }: NodeProps<CanvasNode>) {
+  const names = (data.runInput ?? []).filter((r) => r.name !== '').map((r) => r.name);
+  return (
+    <div className={`${s.node} ${s.nodeStart} ${selected ? s.nodeSelected : ''}`}>
+      <div className={s.nodeLabel}>{data.label}</div>
+      <div className={s.nodeType}>
+        {names.length > 0 ? `Run input: ${names.join(', ')}` : 'Run input: none'}
+      </div>
+      {(data.errors ?? 0) > 0 && (
+        <div className={s.nodeBadges}>
+          <span className={`${s.badge} ${s.badgeError}`}>
+            {data.errors} {data.errors === 1 ? 'error' : 'errors'}
+          </span>
+        </div>
+      )}
+      <Handle type="source" position={Position.Right} />
+    </div>
+  );
+}
+
+const nodeTypes: NodeTypes = { step: StepNode, start: StartNode };
+
+const INVALID_FIELDS_MESSAGE = (action: string) =>
+  `Fix the fields marked as not valid before ${action}. What you typed there has not been applied to the workflow.`;
 
 const isStructuredIssue = (v: unknown): v is CanvasIssue =>
   typeof v === 'object' && v !== null && typeof (v as CanvasIssue).message === 'string' && 'level' in v;
@@ -89,6 +118,7 @@ export default function WorkflowCanvas() {
   const [registering, setRegistering] = useState(false);
   const [showPreview, setShowPreview] = useState(false);
   const [pendingTemplate, setPendingTemplate] = useState<CanvasTemplate | null>(null);
+  const [invalidFields, setInvalidFields] = useState(0);
 
   useEffect(() => {
     let live = true;
@@ -106,11 +136,13 @@ export default function WorkflowCanvas() {
   }, []);
 
   const spec = useMemo(() => buildSpec(title, nodes, edges), [title, nodes, edges]);
+  // The Start node is added with the first step; "empty" means no steps.
+  const stepCount = nodes.filter((n) => n.id !== START_ID).length;
   const signature = useMemo(() => specSignature(spec), [spec]);
 
   // Dry-run the graph on the server (debounced). The server is the authority on validity.
   useEffect(() => {
-    if (!enabled || nodes.length === 0) return;
+    if (!enabled || stepCount === 0) return;
     const ctl = new AbortController();
     const timer = setTimeout(() => {
       fetch('/api/workflows/validate', {
@@ -132,17 +164,19 @@ export default function WorkflowCanvas() {
       ctl.abort();
     };
     // `signature` is the serialized spec; it is the only input.
-  }, [signature, enabled, nodes.length === 0]);
+  }, [signature, enabled, stepCount === 0]);
 
   const latestSignature = useRef(signature);
   latestSignature.current = signature;
 
+  // Issues describe one version of the graph: after any edit they are hidden until the new check
+  // arrives, so a node never shows a problem (or a clean bill) from an older graph.
   const issues = useMemo(
-    () => (nodes.length === 0 ? [] : (validated?.issues ?? [])),
-    [validated, nodes.length],
+    () => (stepCount === 0 || validated?.signature !== signature ? [] : validated.issues),
+    [validated, stepCount, signature],
   );
   const checkFailed = validated?.failed === true && validated.signature === signature;
-  const checking = nodes.length > 0 && enabled && validated?.signature !== signature;
+  const checking = stepCount > 0 && enabled && validated?.signature !== signature;
   const nodeIds = useMemo(() => new Set(nodes.map((n) => n.id)), [nodes]);
   const generalIssues = issuesWithoutNode(issues, nodeIds);
   const totals = countByLevel(issues);
@@ -158,21 +192,71 @@ export default function WorkflowCanvas() {
   );
 
   const selected = nodes.find((n) => n.selected);
+  const selectedEdge = selected ? undefined : edges.find((e) => e.selected);
+  const startNode = nodes.find((n) => n.id === START_ID);
+  // The Start node's connections are derived from the graph (it leads into every entry step).
+  const displayEdges = useMemo(
+    () => [
+      ...entryNodeIds(nodes, edges).flatMap((target) =>
+        startNode
+          ? [
+              {
+                id: `${START_ID}->${target}`,
+                source: START_ID,
+                target,
+                selectable: false,
+                deletable: false,
+                focusable: false,
+              } satisfies Edge,
+            ]
+          : [],
+      ),
+      ...edges,
+    ],
+    [nodes, edges, startNode],
+  );
   const capabilityOf = (type: string, version: number) =>
     capabilities.find((c) => c.type === type && c.version === version);
 
-  const onConnect = useCallback((params: Connection) => setEdges((eds) => addEdge(params, eds)), [setEdges]);
+  // A connection orders two steps. It also wires the target's empty inputs from what is upstream, and
+  // from If/Switch it follows the first branch nothing uses yet.
+  const onConnect = (params: Connection) => {
+    if (!params.source || !params.target || params.source === params.target) return;
+    if (params.source === START_ID || params.target === START_ID) return; // Start is connected for you
+    const from = nodes.find((n) => n.id === params.source);
+    const branch = from
+      ? nextBranch(
+          from.data.capabilityType,
+          from.data.config,
+          edges.filter((e) => e.source === from.id),
+        )
+      : undefined;
+    const nextEdges = addEdge({ ...params, ...(branch ? { data: { branch }, label: branch } : {}) }, edges);
+    setEdges(nextEdges);
+    setNodes((nds) => autoWireNode(params.target, nds, nextEdges, capabilities));
+  };
+
+  // After connections or steps are removed: drop bindings that point at a step that no longer leads
+  // into the step (they could only fail), and wire the freed inputs again.
+  const topology = useMemo(
+    () => JSON.stringify([nodes.map((n) => n.id), edges.map((e) => [e.source, e.target])]),
+    [nodes, edges],
+  );
+  useEffect(() => {
+    setNodes((nds) => reconcileBindings(nds, edges, capabilities));
+    // `topology` stands for the ids and connections; the rest is read fresh.
+  }, [topology, capabilities]);
 
   const addStep = (cap: CanvasCapability) => {
     setNodes((nds) => {
       const base = cap.type.split('.').pop() ?? 'step';
-      let n = nds.length + 1;
+      const steps = nds.filter((x) => x.id !== START_ID).length;
+      let n = steps + 1;
       while (nds.some((x) => x.id === `${base}_${n}`)) n += 1;
-      const index = nds.length;
       const node: CanvasNode = {
         id: `${base}_${n}`,
         type: 'step',
-        position: { x: 40 + (index % 3) * 260, y: 60 + Math.floor(index / 3) * 130 },
+        position: { x: 300 + (steps % 3) * 260, y: 60 + Math.floor(steps / 3) * 130 },
         selected: true,
         data: {
           label: cap.title,
@@ -183,7 +267,19 @@ export default function WorkflowCanvas() {
           input: {},
         },
       };
-      return [...nds.map((x) => ({ ...x, selected: false })), node];
+      // Every canvas workflow begins at the Start node; it arrives with the first step.
+      const start: CanvasNode[] = nds.some((x) => x.id === START_ID)
+        ? []
+        : [
+            {
+              id: START_ID,
+              type: 'start',
+              deletable: false,
+              position: { x: 40, y: 60 },
+              data: startNodeData(capabilities),
+            },
+          ];
+      return [...start, ...nds.map((x) => ({ ...x, selected: false })), node];
     });
   };
 
@@ -194,7 +290,11 @@ export default function WorkflowCanvas() {
 
   const applyTemplate = (t: CanvasTemplate) => {
     const inst = instantiateTemplate(t, capabilities);
-    setNodes(inst.nodes.map((n) => ({ ...n, type: 'step' })));
+    setNodes(
+      inst.nodes.map((n) =>
+        n.id === START_ID ? { ...n, type: 'start', deletable: false } : { ...n, type: 'step' },
+      ),
+    );
     setEdges(inst.edges);
     // Keep a title the user chose; only replace the default or another template's title.
     if (title === DEFAULT_TITLE || TEMPLATES.some((x) => x.title === title)) setTitle(inst.title);
@@ -204,11 +304,15 @@ export default function WorkflowCanvas() {
   };
 
   const chooseTemplate = (t: CanvasTemplate) => {
-    if (nodes.length === 0) applyTemplate(t);
+    if (stepCount === 0) applyTemplate(t);
     else setPendingTemplate(t);
   };
 
   const exportSpec = () => {
+    if (invalidFields > 0) {
+      setBanner({ signature, tone: 'error', message: INVALID_FIELDS_MESSAGE('exporting') });
+      return;
+    }
     const blob = new Blob([JSON.stringify(spec, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -219,8 +323,12 @@ export default function WorkflowCanvas() {
   };
 
   const registerSpec = async () => {
-    if (nodes.length === 0) {
+    if (stepCount === 0) {
       setBanner({ signature, tone: 'error', message: 'Add at least one step before registering.' });
+      return;
+    }
+    if (invalidFields > 0) {
+      setBanner({ signature, tone: 'error', message: INVALID_FIELDS_MESSAGE('registering') });
       return;
     }
     setRegistering(true);
@@ -280,142 +388,164 @@ export default function WorkflowCanvas() {
   }
 
   return (
-    <div className={s.page}>
-      <div className={s.toolbar}>
-        <input
-          className={s.titleInput}
-          value={title}
-          onChange={(e) => setTitle(e.target.value)}
-          aria-label="Workflow name"
-          placeholder="Workflow name"
-        />
-        <div className={s.toolbarGroup} role="group" aria-label="Templates">
-          <span className={s.toolbarLabel}>Start from</span>
-          {TEMPLATES.map((t) => (
-            <Button
-              key={t.id}
-              size="sm"
-              onClick={() => chooseTemplate(t)}
-              disabled={capabilities.length === 0}
-            >
-              {t.name}
-            </Button>
-          ))}
-        </div>
-        <span className={s.spacer} />
-        {nodes.length > 0 && (
-          <span className={s.summary} aria-live="polite">
-            {checkFailed
-              ? "Couldn't check this workflow"
-              : checking
-                ? 'Checking…'
-                : totals.errors > 0
-                  ? `${totals.errors} ${totals.errors === 1 ? 'error' : 'errors'} to fix`
-                  : totals.warnings > 0
-                    ? `Ready · ${totals.warnings} ${totals.warnings === 1 ? 'note' : 'notes'}`
-                    : 'Ready to register'}
-          </span>
-        )}
-        <Button
-          size="sm"
-          variant="ghost"
-          onClick={() => setShowPreview((v) => !v)}
-          aria-pressed={showPreview}
-        >
-          {showPreview ? 'Hide spec' : 'Show spec'}
-        </Button>
-        <Button size="sm" onClick={exportSpec} disabled={nodes.length === 0}>
-          Export spec
-        </Button>
-        <Button
-          size="sm"
-          variant="primary"
-          onClick={registerSpec}
-          pending={registering}
-          pendingLabel="Registering…"
-        >
-          Register workflow
-        </Button>
-      </div>
-
-      {shownBanner && (
-        <div
-          className={`${s.banner} ${shownBanner.tone === 'success' ? s.bannerSuccess : s.bannerError}`}
-          role={shownBanner.tone === 'success' ? 'status' : 'alert'}
-        >
-          {shownBanner.message}
-        </div>
-      )}
-      {generalIssues.some((i) => i.level === 'error') && (
-        <div className={`${s.banner} ${s.bannerError}`} role="status">
-          Problems that are not tied to one step:
-          <ul className={s.bannerList}>
-            {generalIssues
-              .filter((i) => i.level === 'error')
-              .map((i, n) => (
-                <li key={`${i.path}-${n}`}>{i.message}</li>
-              ))}
-          </ul>
-        </div>
-      )}
-
-      <div className={s.workspace}>
-        <Palette capabilities={capabilities} onAdd={addStep} />
-        <div className={s.flow}>
-          <ReactFlow
-            nodes={displayNodes}
-            edges={edges}
-            onNodesChange={onNodesChange}
-            onEdgesChange={onEdgesChange}
-            onConnect={onConnect}
-            nodeTypes={nodeTypes}
-            fitView
-            onInit={(instance) => {
-              flowRef.current = instance;
-            }}
-            proOptions={{ hideAttribution: true }}
+    <InvalidFieldsProvider onChange={setInvalidFields}>
+      <div className={s.page}>
+        <div className={s.toolbar}>
+          <input
+            className={s.titleInput}
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            aria-label="Workflow name"
+            placeholder="Workflow name"
+          />
+          <div className={s.toolbarGroup} role="group" aria-label="Templates">
+            <span className={s.toolbarLabel}>Start from</span>
+            {TEMPLATES.map((t) => (
+              <Button
+                key={t.id}
+                size="sm"
+                onClick={() => chooseTemplate(t)}
+                disabled={capabilities.length === 0}
+              >
+                {t.name}
+              </Button>
+            ))}
+          </div>
+          <span className={s.spacer} />
+          {stepCount > 0 && (
+            <span className={s.summary} aria-live="polite">
+              {checkFailed
+                ? "Couldn't check this workflow"
+                : checking
+                  ? 'Checking…'
+                  : totals.errors > 0
+                    ? `${totals.errors} ${totals.errors === 1 ? 'error' : 'errors'} to fix`
+                    : totals.warnings > 0
+                      ? `Ready · ${totals.warnings} ${totals.warnings === 1 ? 'note' : 'notes'}`
+                      : 'Ready to register'}
+            </span>
+          )}
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => setShowPreview((v) => !v)}
+            aria-pressed={showPreview}
           >
-            <Background variant={BackgroundVariant.Dots} gap={18} />
-            <MiniMap pannable zoomable />
-            <Controls />
-          </ReactFlow>
-          {nodes.length === 0 && (
-            <div className={s.empty}>
-              <p>Add a step from the list, or start from a template.</p>
-            </div>
+            {showPreview ? 'Hide spec' : 'Show spec'}
+          </Button>
+          <Button size="sm" onClick={exportSpec} disabled={stepCount === 0}>
+            Export spec
+          </Button>
+          <Button
+            size="sm"
+            variant="primary"
+            onClick={registerSpec}
+            pending={registering}
+            pendingLabel="Registering…"
+          >
+            Register workflow
+          </Button>
+        </div>
+
+        {shownBanner && (
+          <div
+            className={`${s.banner} ${shownBanner.tone === 'success' ? s.bannerSuccess : s.bannerError}`}
+            role={shownBanner.tone === 'success' ? 'status' : 'alert'}
+          >
+            {shownBanner.message}
+          </div>
+        )}
+        {generalIssues.some((i) => i.level === 'error') && (
+          <div className={`${s.banner} ${s.bannerError}`} role="status">
+            Problems that are not tied to one step:
+            <ul className={s.bannerList}>
+              {generalIssues
+                .filter((i) => i.level === 'error')
+                .map((i, n) => (
+                  <li key={`${i.path}-${n}`}>{i.message}</li>
+                ))}
+            </ul>
+          </div>
+        )}
+
+        <div className={s.workspace}>
+          <Palette capabilities={capabilities} onAdd={addStep} />
+          <div className={s.flow}>
+            <ReactFlow
+              nodes={displayNodes}
+              edges={displayEdges}
+              onNodesChange={onNodesChange}
+              onEdgesChange={onEdgesChange}
+              onConnect={onConnect}
+              nodeTypes={nodeTypes}
+              fitView
+              onInit={(instance) => {
+                flowRef.current = instance;
+              }}
+              proOptions={{ hideAttribution: true }}
+            >
+              <Background variant={BackgroundVariant.Dots} gap={18} />
+              <MiniMap pannable zoomable />
+              <Controls />
+            </ReactFlow>
+            {stepCount === 0 && (
+              <div className={s.empty}>
+                <p>Add a step from the list, or start from a template.</p>
+              </div>
+            )}
+          </div>
+          {selected ? (
+            <Inspector
+              key={selected.id}
+              nodeId={selected.id}
+              data={selected.data}
+              capability={capabilityOf(selected.data.capabilityType, selected.data.capabilityVersion)}
+              capabilities={capabilities}
+              issues={issuesForNode(issues, selected.id)}
+              sources={stepSources(selected.id, nodes, edges, capabilities)}
+              runInputSources={runInputSources(startNode?.data.runInput)}
+              onChange={(patch) => updateNode(selected.id, patch)}
+            />
+          ) : selectedEdge ? (
+            <EdgeInspector
+              key={selectedEdge.id}
+              from={selectedEdge.source}
+              to={selectedEdge.target}
+              branches={(() => {
+                const from = nodes.find((n) => n.id === selectedEdge.source);
+                return from ? branchesOf(from.data.capabilityType, from.data.config) : undefined;
+              })()}
+              branch={selectedEdge.data?.branch as string | undefined}
+              onBranch={(branch) =>
+                setEdges((eds) =>
+                  eds.map((e) =>
+                    e.id === selectedEdge.id ? { ...e, data: branch ? { branch } : {}, label: branch } : e,
+                  ),
+                )
+              }
+            />
+          ) : (
+            <InspectorEmpty />
           )}
         </div>
-        {selected ? (
-          <Inspector
-            key={selected.id}
-            nodeId={selected.id}
-            data={selected.data}
-            capability={capabilityOf(selected.data.capabilityType, selected.data.capabilityVersion)}
-            capabilities={capabilities}
-            issues={issuesForNode(issues, selected.id)}
-            onChange={(patch) => updateNode(selected.id, patch)}
-          />
-        ) : (
-          <InspectorEmpty />
-        )}
+
+        {showPreview && <pre className={s.previewPane}>{JSON.stringify(spec, null, 2)}</pre>}
+
+        <Dialog
+          open={pendingTemplate !== null}
+          onClose={() => setPendingTemplate(null)}
+          title="Replace the current canvas?"
+          description="Starting from a template replaces the steps and connections on the canvas."
+          footer={
+            <div className={s.dialogActions}>
+              <Button onClick={() => setPendingTemplate(null)}>Keep my canvas</Button>
+              <Button variant="primary" onClick={() => pendingTemplate && applyTemplate(pendingTemplate)}>
+                Replace with template
+              </Button>
+            </div>
+          }
+        />
       </div>
-
-      {showPreview && <pre className={s.previewPane}>{JSON.stringify(spec, null, 2)}</pre>}
-
-      <Dialog
-        open={pendingTemplate !== null}
-        onClose={() => setPendingTemplate(null)}
-        title="Replace the current canvas?"
-        description="Starting from a template replaces the steps and connections on the canvas."
-        footer={
-          <div className={s.dialogActions}>
-            <Button onClick={() => setPendingTemplate(null)}>Keep my canvas</Button>
-            <Button variant="primary" onClick={() => pendingTemplate && applyTemplate(pendingTemplate)}>
-              Replace with template
-            </Button>
-          </div>
-        }
-      />
-    </div>
+    </InvalidFieldsProvider>
   );
 }

@@ -1,3 +1,4 @@
+import { START_CAPABILITY, START_ID, START_INPUT, runInputSchema, type RunInputRow } from './start';
 import type { CanvasIssue, CanvasStage } from './types';
 
 /** What a canvas node carries. `config` and `input` are emitted into the spec as they are. */
@@ -9,6 +10,8 @@ export interface CanvasNodeData {
   config: Record<string, unknown>;
   /** Node input template (`{ "$ref": "nodes.<id>.output.<path>" }` leaves). Edited as raw JSON. */
   input?: unknown;
+  /** Start node only: the run input rows that become the workflow `inputSchema`. */
+  runInput?: RunInputRow[];
   [key: string]: unknown;
 }
 
@@ -19,6 +22,8 @@ export interface CanvasNodeLike {
 export interface CanvasEdgeLike {
   source: string;
   target: string;
+  /** Leaving `core.if` / `core.switch`: the branch this connection follows. */
+  data?: { branch?: string };
 }
 
 export interface CanvasSpec {
@@ -32,7 +37,8 @@ export interface CanvasSpec {
     config: Record<string, unknown>;
     input: unknown;
   }>;
-  edges: Array<{ from: string; to: string }>;
+  edges: Array<{ from: string; to: string; when?: { branch: string } }>;
+  inputSchema?: Record<string, unknown>;
 }
 
 export const DEFAULT_TITLE = 'New canvas workflow';
@@ -63,23 +69,44 @@ export function pruneUndefined<T>(value: T): T {
   return value;
 }
 
+export const isStartNode = (n: CanvasNodeLike): boolean =>
+  n.id === START_ID && n.data.capabilityType === START_CAPABILITY.type;
+
+/** Steps that nothing leads into: the Start node is connected to each of them. */
+export function entryNodeIds(nodes: CanvasNodeLike[], edges: CanvasEdgeLike[]): string[] {
+  const hasIncoming = new Set(edges.map((e) => e.target));
+  return nodes.filter((n) => !isStartNode(n) && !hasIncoming.has(n.id)).map((n) => n.id);
+}
+
 /**
  * The WorkflowSpec the canvas registers: the real capability config of each node (no source
- * descriptor), its input template and the edges as ordering.
+ * descriptor), its input template and the edges as ordering. The Start node (if any) is emitted as a
+ * `core.manual_trigger` step with edges to every entry step, and its run input rows as `inputSchema`.
  */
 export function buildSpec(title: string, nodes: CanvasNodeLike[], edges: CanvasEdgeLike[]): CanvasSpec {
+  const start = nodes.find(isStartNode);
+  const startEdges = start ? entryNodeIds(nodes, edges).map((to) => ({ from: start.id, to })) : [];
+  const inputSchema = start ? runInputSchema(start.data.runInput) : undefined;
   return {
     key: workflowKey(title),
     title,
     description: 'Created on the workflow canvas.',
-    nodes: nodes.map((n) => ({
+    nodes: (start ? [start, ...nodes.filter((n) => n !== start)] : nodes).map((n) => ({
       id: n.id,
       title: n.data.label,
       capability: { type: n.data.capabilityType, version: n.data.capabilityVersion },
       config: pruneUndefined(n.data.config ?? {}),
-      input: pruneUndefined(n.data.input ?? {}),
+      input: pruneUndefined(isStartNode(n) ? (n.data.input ?? START_INPUT) : (n.data.input ?? {})),
     })),
-    edges: edges.map((e) => ({ from: e.source, to: e.target })),
+    edges: [
+      ...startEdges,
+      ...edges.map((e) => ({
+        from: e.source,
+        to: e.target,
+        ...(e.data?.branch ? { when: { branch: e.data.branch } } : {}),
+      })),
+    ],
+    ...(inputSchema ? { inputSchema } : {}),
   };
 }
 

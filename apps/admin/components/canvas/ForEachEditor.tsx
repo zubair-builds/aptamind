@@ -2,10 +2,12 @@
 
 import { useId, type ReactNode } from 'react';
 import { bodyKindOf, switchBodyKind, type BodyKind } from '@/lib/canvas/editors';
+import { ITEM_SOURCES, type BindingSource } from '@/lib/canvas/bindings';
 import { pathInNode } from '@/lib/canvas/model';
 import { initialConfig } from '@/lib/canvas/palette';
 import type { CanvasCapability, CanvasIssue } from '@/lib/canvas/types';
 import { FieldIssues } from './FieldIssues';
+import { InputsPanel } from './InputsPanel';
 import { JsonField } from './JsonField';
 import s from './editors.module.css';
 
@@ -30,12 +32,15 @@ export function ForEachEditor({
   onChange,
   issues,
   capabilities,
+  runInputSources = [],
   renderSettings,
 }: {
   value: unknown;
   onChange: (body: Body) => void;
   issues: CanvasIssue[];
   capabilities: CanvasCapability[];
+  /** `run.input.<name>` sources a body input can bind to. */
+  runInputSources?: BindingSource[];
   /** The nested settings form for the chosen step (supplied by ConfigForm). */
   renderSettings: (
     capability: CanvasCapability,
@@ -154,16 +159,34 @@ export function ForEachEditor({
         </>
       )}
 
-      <JsonField
-        id={`${id}-input`}
-        label="Input for each item"
-        value={body.input}
-        onChange={setInput}
-        help={
-          'Use {"$ref":"item"} for the whole item, {"$ref":"item.url"} for a field of it, or {"$ref":"itemIndex"} for its position.'
-        }
-        issues={issues.filter((i) => (pathInNode(i.path) ?? '').startsWith('config.body.input'))}
-      />
+      {kind === 'capability' && selected ? (
+        <fieldset className={s.group}>
+          <legend className={s.legend}>Input for each item</legend>
+          <InputsPanel
+            idBase={`${id}-input`}
+            schema={selected.inputSchema}
+            input={body.input}
+            onChange={setInput}
+            sources={[...ITEM_SOURCES, ...runInputSources]}
+            issues={issues}
+            issuePrefix="config.body.input"
+            sourceHint={
+              'For a field of the item choose "Custom reference…" and enter item.<field>, for example item.url.'
+            }
+          />
+        </fieldset>
+      ) : (
+        <JsonField
+          id={`${id}-input`}
+          label="Input for each item"
+          value={body.input}
+          onChange={setInput}
+          help={
+            'Use {"$ref":"item"} for the whole item, {"$ref":"item.url"} for a field of it, or {"$ref":"itemIndex"} for its position.'
+          }
+          issues={issues.filter((i) => (pathInNode(i.path) ?? '').startsWith('config.body.input'))}
+        />
+      )}
       <FieldIssues
         issues={topLevel.filter((i) => !(pathInNode(i.path) ?? '').startsWith('config.body.input'))}
       />
