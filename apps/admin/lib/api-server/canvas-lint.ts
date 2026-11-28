@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { workflowSpecSchema, type ParsedWorkflowSpec } from '@aptamind/workflow-sdk';
 import { validateWorkflowSpec, WorkflowValidationError, type CapabilityRegistry } from '@aptamind/workflows';
-import { scanSpec } from './canvas-policy';
+import { MAX_CANVAS_NODES, scanSpec } from './canvas-policy';
 
 /**
  * Dry-run validation for canvas-authored specs: the policy scan (canvas-policy.ts), the runtime's own
@@ -139,6 +139,19 @@ export function validateCanvasSpec(registry: CapabilityRegistry, body: unknown):
     return { ok: false, issues };
   }
   const spec = parsed.data;
+  if (spec.nodes.length > MAX_CANVAS_NODES)
+    return {
+      ok: false,
+      spec,
+      issues: [
+        {
+          path: 'nodes',
+          level: 'error',
+          code: 'too_many_nodes',
+          message: `A canvas workflow may have at most ${MAX_CANVAS_NODES} nodes`,
+        },
+      ],
+    };
   const nodeIndex = new Map(spec.nodes.map((n, i) => [n.id, i] as const));
   const add = (level: CanvasIssue['level'], code: string, path: string, message: string, nodeId?: string) =>
     issues.push({ ...(nodeId ? { nodeId } : {}), path, message, level, code });
@@ -345,6 +358,24 @@ function lintWiring(
         );
   };
 
+  /** A for_each body capability must exist in the registry, at every nesting level. */
+  const checkBodyRegistered = (nodeId: string, body: Json, bodyPath: string, depth: number): void => {
+    const cap = isRecord(body.capability) ? body.capability : undefined;
+    if (!cap || typeof cap.type !== 'string' || typeof cap.version !== 'number') return;
+    if (!registry.has({ type: cap.type, version: cap.version })) {
+      add(
+        'error',
+        'unknown_capability',
+        `${bodyPath}.capability`,
+        `Unknown step type ${cap.type}@${cap.version}`,
+        nodeId,
+      );
+      return;
+    }
+    if (cap.type === 'core.for_each' && depth < 8 && isRecord(body.config) && isRecord(body.config.body))
+      checkBodyRegistered(nodeId, body.config.body, `${bodyPath}.config.body`, depth + 1);
+  };
+
   const outgoing = new Map<string, typeof spec.edges>();
   for (const e of spec.edges) outgoing.set(e.from, [...(outgoing.get(e.from) ?? []), e]);
 
@@ -366,6 +397,7 @@ function lintWiring(
       const cap = isRecord(body.capability) ? body.capability : undefined;
       if (cap && typeof cap.type === 'string' && typeof cap.version === 'number') {
         const bodyCap = { type: cap.type, version: cap.version };
+        checkBodyRegistered(node.id, body, bodyPath, 0);
         if (registry.has(bodyCap)) {
           const parsed = registry.get(bodyCap).configSchema.safeParse(body.config ?? {});
           if (!parsed.success)

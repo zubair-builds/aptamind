@@ -92,6 +92,15 @@ describe('classifyCapability', () => {
     });
   }
 
+  it.each(['toString', 'constructor', '__proto__', 'valueOf', 'hasOwnProperty'])(
+    'object prototype name %s is never Tier A',
+    (type) => {
+      expect(classifyCapability(type)).toBe('unlisted');
+      expect(isCanvasCapabilityAllowed(type)).toBe(false);
+      expect(canvasStage(type)).toBeUndefined();
+    },
+  );
+
   it('allowedCanvasCapabilityTypes lists exactly the Tier A table', () => {
     expect([...allowedCanvasCapabilityTypes()].sort()).toEqual([...TIER_A].sort());
   });
@@ -217,6 +226,16 @@ describe('scanSpec', () => {
           { scope: {} },
           { scope: { allowedHosts: [] } },
           { scope: { allowedHosts: [''] } },
+          { scope: { allowedHosts: ['*'] } },
+          { scope: { allowedHosts: ['co.uk'] } },
+          { scope: { allowedHosts: ['github.io'] } },
+          { scope: { allowedHosts: [' example.com'] } },
+          { scope: { allowedHosts: ['example.com', 'com'] } },
+          { scope: { allowedHosts: ['com'] } },
+          { scope: { allowedHosts: ['*.example.com'] } },
+          { scope: { allowedHosts: ['example.com/path'] } },
+          { scope: { allowedHosts: ['example.com:8080'] } },
+          { scope: { allowedHosts: [42] } },
         ])
           expect(scan([node('n', type, config)])).toMatchObject([
             { nodeId: 'n', path: 'nodes.0.config.scope.allowedHosts', code: 'scope_required' },
@@ -235,5 +254,22 @@ describe('scanSpec', () => {
       ]);
       expect(scan([bodyOf(SCOPE)])).toEqual([]);
     });
+  });
+
+  it('rejects defaultSchedule (scheduling is out of scope)', () => {
+    const issues = scanSpec({
+      key: 'canvas.t.flow',
+      nodes: [{ id: 't', capability: { type: 'core.manual_trigger', version: 1 }, config: {} }],
+      defaultSchedule: { intervalMinutes: 5 },
+    } as never);
+    expect(issues).toMatchObject([{ path: 'defaultSchedule', code: 'schedule_not_allowed' }]);
+  });
+
+  it('stops at a for_each nesting depth limit instead of recursing forever', () => {
+    let body: Record<string, unknown> = { capability: { type: 'core.map_fields', version: 1 } };
+    for (let i = 0; i < 20; i++)
+      body = { capability: { type: 'core.for_each', version: 1 }, config: { body } };
+    const issues = scan([node('fe', 'core.for_each', { body })]);
+    expect(issues.map((i) => i.code)).toContain('too_deep');
   });
 });

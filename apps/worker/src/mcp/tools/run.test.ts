@@ -119,6 +119,14 @@ describe('start_workflow_run', () => {
     expect(f.audits[0]?.details).toMatchObject({ outcome: 'denied', errorCode: 'workflow_not_allowed' });
   });
 
+  it('refuses a canvas workflow key in any letter case', async () => {
+    const f = fake();
+    const call = await client(f.platform, ['Canvas.x']);
+    const r = await call({ workflowKey: 'Canvas.x', input: {}, idempotencyKey: 'abc12345' });
+    expect(r).toEqual({ isError: true, text: 'workflow_not_allowed' });
+    expect(f.started).toHaveLength(0);
+  });
+
   it('validates input against the stored inputSchema (empty jobId rejected)', async () => {
     const f = fake();
     const call = await client(f.platform, [KEY]);

@@ -70,7 +70,7 @@ const HOST_SCOPED: ReadonlySet<string> = new Set([
 ]);
 
 export function classifyCapability(type: string): CanvasTier {
-  if (type in TIER_A) return 'A';
+  if (Object.hasOwn(TIER_A, type)) return 'A';
   if (type.startsWith('professional.')) return 'private';
   if (TIER_B.has(type)) return 'B';
   // Every other Market capability mutates or reconciles canonical data (or is an internal step of
@@ -84,7 +84,7 @@ export function isCanvasCapabilityAllowed(type: string): boolean {
 }
 
 export function canvasStage(type: string): CanvasStage | undefined {
-  return TIER_A[type];
+  return Object.hasOwn(TIER_A, type) ? TIER_A[type] : undefined;
 }
 
 export function allowedCanvasCapabilityTypes(): string[] {
@@ -131,10 +131,37 @@ export function stampCanvasLabels(labels: Record<string, string> | undefined): R
  * composition layer (ADR-0024), not in `packages/config`. On unless explicitly turned off, so
  * local development works out of the box and a shared deployment can switch it off.
  */
-export function canvasAuthoringEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+export function canvasAuthoringEnabled(env: Record<string, string | undefined> = process.env): boolean {
   const v = env.CANVAS_AUTHORING_ENABLED?.trim().toLowerCase();
   return !(v === 'false' || v === '0' || v === 'off' || v === 'no');
 }
+
+/** A concrete multi-label hostname: no wildcards, ports, paths, or bare TLDs such as "com". */
+const SCOPE_HOST = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/i;
+/** Suffixes a scope entry must not be: with allowSubdomains it would admit every host below them. */
+const PUBLIC_SUFFIXES = new Set([
+  'github.io',
+  'gitlab.io',
+  'amazonaws.com',
+  'cloudfront.net',
+  'herokuapp.com',
+  'vercel.app',
+  'netlify.app',
+  'pages.dev',
+  'workers.dev',
+  'blogspot.com',
+  'azurewebsites.net',
+  'web.app',
+  'firebaseapp.com',
+]);
+const SLD_LABELS = new Set(['co', 'com', 'org', 'net', 'gov', 'edu', 'ac', 'or', 'ne', 'go']);
+const isScopeHost = (h: unknown): boolean => {
+  if (typeof h !== 'string' || h !== h.trim() || !SCOPE_HOST.test(h)) return false;
+  const labels = h.toLowerCase().split('.');
+  if (PUBLIC_SUFFIXES.has(labels.join('.'))) return false;
+  // co.uk, com.au, ...: a second-level label under a two-letter country code is a public suffix.
+  return !(labels.length === 2 && labels[1]?.length === 2 && SLD_LABELS.has(labels[0] ?? ''));
+};
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -157,7 +184,12 @@ function describeTier(type: string, tier: CanvasTier): string {
  * bodies (capability or subworkflow) and `core.execute_subworkflow`. Pure and synchronous; it
  * works on the raw config so it also covers a config the capability schema would reject.
  */
-export function scanSpec(spec: Pick<ParsedWorkflowSpec, 'key' | 'nodes'>): PolicyIssue[] {
+export const MAX_CANVAS_NODES = 500;
+export const MAX_FOR_EACH_DEPTH = 8;
+
+export function scanSpec(
+  spec: Pick<ParsedWorkflowSpec, 'key' | 'nodes'> & { defaultSchedule?: unknown },
+): PolicyIssue[] {
   const issues: PolicyIssue[] = [...keyIssues(spec.key)];
   const refuse = (nodeId: string, path: string, type: string) =>
     issues.push({
@@ -181,18 +213,35 @@ export function scanSpec(spec: Pick<ParsedWorkflowSpec, 'key' | 'nodes'>): Polic
     if (!HOST_SCOPED.has(type)) return;
     const scope = isRecord(config) ? config.scope : undefined;
     const hosts = isRecord(scope) ? scope.allowedHosts : undefined;
-    if (!Array.isArray(hosts) || hosts.length === 0 || !hosts.every((h) => typeof h === 'string' && h.trim()))
+    if (!Array.isArray(hosts) || hosts.length === 0 || !hosts.every(isScopeHost))
       issues.push({
         nodeId,
         path: `${path}.scope.allowedHosts`,
         level: 'error',
         code: 'scope_required',
-        message: `${type} needs config.scope.allowedHosts so the canvas cannot reach arbitrary hosts`,
+        message: `${type} needs config.scope.allowedHosts: concrete hostnames such as example.com, so the canvas cannot reach arbitrary hosts`,
       });
   };
 
+  if (spec.defaultSchedule !== undefined)
+    issues.push({
+      path: 'defaultSchedule',
+      level: 'error',
+      code: 'schedule_not_allowed',
+      message: 'Scheduling is not available for canvas workflows',
+    });
   // One capability use (a node, or a for_each body), checked then recursed into.
-  const scanUse = (nodeId: string, path: string, type: string, config: unknown): void => {
+  const scanUse = (nodeId: string, path: string, type: string, config: unknown, depth = 0): void => {
+    if (depth > MAX_FOR_EACH_DEPTH) {
+      issues.push({
+        nodeId,
+        path,
+        level: 'error',
+        code: 'too_deep',
+        message: `for_each bodies may nest at most ${MAX_FOR_EACH_DEPTH} levels`,
+      });
+      return;
+    }
     if (!isCanvasCapabilityAllowed(type)) {
       refuse(nodeId, `${path}.capability`, type);
       return;
@@ -204,7 +253,7 @@ export function scanSpec(spec: Pick<ParsedWorkflowSpec, 'key' | 'nodes'>): Polic
       const body = cfg.body;
       const bodyPath = `${path}.config.body`;
       if (isRecord(body.capability) && typeof body.capability.type === 'string')
-        scanUse(nodeId, bodyPath, body.capability.type, body.config);
+        scanUse(nodeId, bodyPath, body.capability.type, body.config, depth + 1);
       if (isRecord(body.workflow)) childKey(nodeId, `${bodyPath}.workflow.key`, body.workflow.key);
     }
   };

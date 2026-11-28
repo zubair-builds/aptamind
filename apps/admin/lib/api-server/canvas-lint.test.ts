@@ -323,6 +323,23 @@ describe('validateCanvasSpec', () => {
       expect(find(res.issues, 'unknown_node_ref')).toMatchObject([{ nodeId: 'each' }]);
     });
 
+    it('rejects a body capability that is not registered, at any nesting level', () => {
+      for (const cap of [
+        { type: 'toString', version: 1 },
+        { type: 'core.http_request', version: 99 },
+      ])
+        expect(find(each({ capability: cap }).issues, 'unknown_capability')).toMatchObject([
+          { nodeId: 'each', path: 'nodes.1.config.body.capability' },
+        ]);
+      const nested = each({
+        capability: { type: 'core.for_each', version: 1 },
+        config: { body: { capability: { type: 'constructor', version: 1 } } },
+      });
+      expect(find(nested.issues, 'unknown_capability')).toMatchObject([
+        { path: 'nodes.1.config.body.config.body.capability' },
+      ]);
+    });
+
     it('leaves the default body input ({ $ref: item }) alone', () => {
       const res = each({ capability: { type: 'core.map_fields', version: 1 } });
       expect(find(res.issues, 'missing_input')).toEqual([]);
@@ -429,5 +446,17 @@ describe('validateCanvasSpec', () => {
       const res = lint(spec([http({ config: { ...SCOPE, method: 'POST' } })]));
       expect(res.issues.filter((i) => i.path.endsWith('config.method'))).toHaveLength(1);
     });
+  });
+
+  it('rejects a spec with too many nodes before walking it', () => {
+    const nodes = Array.from({ length: 501 }, (_, i) => n(`n${i}`, 'core.manual_trigger'));
+    const res = lint(spec(nodes));
+    expect(res.ok).toBe(false);
+    expect(res.issues).toMatchObject([{ code: 'too_many_nodes', level: 'error' }]);
+  });
+
+  it('rejects defaultSchedule', () => {
+    const res = lint(spec([n('t', 'core.manual_trigger')], [], { defaultSchedule: { intervalMinutes: 5 } }));
+    expect(find(res.issues, 'schedule_not_allowed')).toHaveLength(1);
   });
 });

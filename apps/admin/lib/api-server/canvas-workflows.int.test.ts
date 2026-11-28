@@ -224,6 +224,56 @@ describe('POST /api/workflows (canvas registration)', () => {
     expect(item?.labels).toMatchObject({ origin: 'canvas', note: 'kept' });
   });
 
+  it('rejects for_each bodies that are not allowed or not registered', async () => {
+    const body = (capability: { type: string; version: number }, config: Record<string, unknown> = {}) =>
+      step('each', 'core.for_each', { config: { body: { capability, config } }, input: { items: [] } });
+    const cases: Array<[string, ReturnType<typeof step>, string]> = [
+      ['canvas.fe.tierc', body({ type: 'market.resolve_company', version: 1 }), 'capability_not_allowed'],
+      ['canvas.fe.pro', body({ type: 'professional.load_snapshot', version: 1 }), 'capability_not_allowed'],
+      ['canvas.fe.proto', body({ type: 'toString', version: 1 }), 'unknown_capability'],
+      ['canvas.fe.version', body({ type: 'core.map_fields', version: 99 }), 'unknown_capability'],
+      [
+        'canvas.fe.subwf',
+        step('each', 'core.for_each', {
+          config: { body: { workflow: { key: 'market.company_import' } } },
+          input: { items: [] },
+        }),
+        'subworkflow_not_allowed',
+      ],
+    ];
+    for (const [key, node, code] of cases) {
+      const res = await h.post('/api/workflows', canvasSpec(key, [node]));
+      expect(res.status, key).toBe(400);
+      expect(
+        issuesOf(res.body).map((i) => i.code),
+        key,
+      ).toContain(code);
+      const list = await h.get('/api/workflows');
+      expect(
+        (list.body as { items: WorkflowListItem[] }).items.some((r) => r._id === key),
+        key,
+      ).toBe(false);
+    }
+  });
+
+  it('rejects a subworkflow that is not canvas.*, and a defaultSchedule', async () => {
+    const sub = await h.post(
+      '/api/workflows',
+      canvasSpec('canvas.sub.bad', [
+        step('s', 'core.execute_subworkflow', { config: { workflowKey: 'market.company_import' } }),
+      ]),
+    );
+    expect(sub.status).toBe(400);
+    expect(issuesOf(sub.body).map((i) => i.code)).toContain('subworkflow_not_allowed');
+    const sched = await h.post('/api/workflows', {
+      ...validSpec,
+      key: 'canvas.sched.bad',
+      defaultSchedule: { intervalMinutes: 5, enabled: true },
+    });
+    expect(sched.status).toBe(400);
+    expect(issuesOf(sched.body).map((i) => i.code)).toContain('schedule_not_allowed');
+  });
+
   it('requires scope.allowedHosts on core.http_request', async () => {
     const res = await h.post(
       '/api/workflows',
