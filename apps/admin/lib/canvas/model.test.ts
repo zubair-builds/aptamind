@@ -1,0 +1,94 @@
+import { describe, expect, it } from 'vitest';
+import {
+  buildSpec,
+  countByLevel,
+  issuesAt,
+  issuesForNode,
+  pathInNode,
+  pruneUndefined,
+  specSignature,
+  visibleBanner,
+  workflowKey,
+  type CanvasNodeData,
+} from './model';
+
+const data = (over: Partial<CanvasNodeData> = {}): CanvasNodeData => ({
+  label: 'Download',
+  stage: 'connect',
+  capabilityType: 'core.http_request',
+  capabilityVersion: 1,
+  config: { scope: { allowedHosts: ['example.com'] } },
+  ...over,
+});
+
+describe('workflowKey', () => {
+  it('prefixes canvas. and slugs the title', () => {
+    expect(workflowKey('HTTP + CSV Map')).toBe('canvas.http.csv.map');
+    expect(workflowKey('  Ünïcode ✓ ')).toBe('canvas.n.code');
+    expect(workflowKey('!!!')).toBe('canvas.workflow');
+  });
+});
+
+describe('buildSpec', () => {
+  it('emits real config and input, ordering edges, and no source descriptor', () => {
+    const spec = buildSpec(
+      'My flow',
+      [
+        { id: 'a', data: data({ input: { url: 'https://example.com/x.csv' } }) },
+        { id: 'b', data: data({ label: 'Parse', capabilityType: 'core.parse_csv', config: {} }) },
+      ],
+      [{ source: 'a', target: 'b' }],
+    );
+    expect(spec.key).toBe('canvas.my.flow');
+    expect(spec.nodes[0]).toEqual({
+      id: 'a',
+      title: 'Download',
+      capability: { type: 'core.http_request', version: 1 },
+      config: { scope: { allowedHosts: ['example.com'] } },
+      input: { url: 'https://example.com/x.csv' },
+    });
+    expect(spec.nodes[1]?.input).toEqual({});
+    expect(spec.edges).toEqual([{ from: 'a', to: 'b' }]);
+    expect(JSON.stringify(spec)).not.toMatch(/sourceType|sourceName|endpoint|mcpServer/);
+  });
+
+  it('drops undefined leaves from config and input', () => {
+    const spec = buildSpec(
+      't',
+      [{ id: 'a', data: data({ config: { a: undefined, b: { c: undefined, d: 1 } } }) }],
+      [],
+    );
+    expect(spec.nodes[0]?.config).toEqual({ b: { d: 1 } });
+    expect(pruneUndefined([1, undefined, { x: undefined }])).toEqual([1, undefined, {}]);
+  });
+});
+
+describe('banner', () => {
+  it('is visible only for the graph it was about, so any edit clears it', () => {
+    const s1 = specSignature(buildSpec('t', [{ id: 'a', data: data() }], []));
+    const edited = specSignature(
+      buildSpec('t', [{ id: 'a', data: data({ config: { scope: { allowedHosts: ['other.com'] } } }) }], []),
+    );
+    const banner = { signature: s1, tone: 'error' as const, message: 'nope' };
+    expect(visibleBanner(banner, s1)).toBe(banner);
+    expect(visibleBanner(banner, edited)).toBeNull();
+    expect(visibleBanner(null, s1)).toBeNull();
+  });
+});
+
+describe('issues helpers', () => {
+  const issues = [
+    { nodeId: 'a', path: 'nodes.0.config.mapping.name', message: 'm', level: 'error' as const, code: 'x' },
+    { nodeId: 'a', path: 'nodes.0.input.url', message: 'i', level: 'warn' as const, code: 'y' },
+    { nodeId: 'b', path: 'nodes.1.config', message: 'b', level: 'error' as const, code: 'z' },
+    { path: 'edges', message: 'g', level: 'error' as const, code: 'g' },
+  ];
+  it('filters by node and by path inside the node', () => {
+    expect(issuesForNode(issues, 'a')).toHaveLength(2);
+    expect(pathInNode('nodes.12.config.a.b')).toBe('config.a.b');
+    expect(pathInNode('edges')).toBeUndefined();
+    expect(issuesAt(issuesForNode(issues, 'a'), 'config.mapping')).toHaveLength(1);
+    expect(issuesAt(issuesForNode(issues, 'a'), 'config.map')).toHaveLength(0);
+    expect(countByLevel(issues)).toEqual({ errors: 3, warnings: 1 });
+  });
+});

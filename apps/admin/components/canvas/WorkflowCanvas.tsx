@@ -1,75 +1,66 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ReactFlow,
-  MiniMap,
-  Controls,
   Background,
-  useNodesState,
-  useEdgesState,
+  BackgroundVariant,
+  Controls,
+  Handle,
+  MiniMap,
+  Position,
+  ReactFlow,
   addEdge,
+  useEdgesState,
+  useNodesState,
   type Connection,
   type Edge,
   type Node,
+  type NodeProps,
   type NodeTypes,
-  Handle,
-  Position,
-  BackgroundVariant,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
+import { Button } from '@/components/ui/Button';
+import { Dialog } from '@/components/ui/Dialog';
+import {
+  DEFAULT_TITLE,
+  buildSpec,
+  countByLevel,
+  issuesForNode,
+  issuesWithoutNode,
+  specSignature,
+  visibleBanner,
+  type Banner,
+  type CanvasNodeData,
+} from '@/lib/canvas/model';
+import { initialConfig } from '@/lib/canvas/palette';
+import { TEMPLATES, instantiateTemplate, type CanvasTemplate } from '@/lib/canvas/templates';
+import type { CanvasCapability, CanvasIssue } from '@/lib/canvas/types';
+import s from './canvas.module.css';
+import { Inspector, InspectorEmpty } from './Inspector';
+import { Palette } from './Palette';
 
-type SourceType = 'mcp' | 'http' | 'csv' | 'browser' | 'file' | 'registry' | 'other';
+type CanvasNode = Node<CanvasNodeData & { errors?: number; warnings?: number }>;
 
-interface SourceConfig {
-  type: SourceType;
-  name: string;
-  endpoint?: string;
-  mcpServer?: string;
-  tool?: string;
-  notes?: string;
-}
-
-interface CanvasNodeData {
-  label: string;
-  stage: 'connect' | 'understand' | 'enrich' | 'act' | 'control';
-  capabilityType: string;
-  capabilityVersion: number;
-  source?: SourceConfig;
-  [key: string]: unknown;
-}
-
-const STAGE_COLORS: Record<string, string> = {
-  connect: '#2563eb',
-  understand: '#d97706',
-  enrich: '#16a34a',
-  act: '#9333ea',
-  control: '#6b7280',
-};
-
-function CustomNode({ data }: { data: CanvasNodeData }) {
-  const color = STAGE_COLORS[data.stage] || '#6b7280';
+function StepNode({ data, selected }: NodeProps<CanvasNode>) {
   return (
-    <div
-      style={{
-        padding: 12,
-        borderRadius: 8,
-        border: `2px solid ${color}`,
-        background: '#fff',
-        minWidth: 190,
-        fontSize: 13,
-        boxShadow: '0 1px 3px rgba(0,0,0,0.1)',
-      }}
-    >
+    <div className={`${s.node} ${s[`stage-${data.stage}`] ?? ''} ${selected ? s.nodeSelected : ''}`}>
       <Handle type="target" position={Position.Left} />
-      <div style={{ fontWeight: 600, color }}>{data.label}</div>
-      <div style={{ fontSize: 11, color: '#6b7280', marginTop: 4 }}>
+      <div className={s.nodeLabel}>{data.label}</div>
+      <div className={s.nodeType}>
         {data.capabilityType}@{data.capabilityVersion}
       </div>
-      {data.source && (
-        <div style={{ fontSize: 11, marginTop: 6, color: '#1f2937' }}>
-          <strong>Source:</strong> {data.source.type.toUpperCase()}
-          {data.source.name ? ` · ${data.source.name}` : ''}
+      {(data.errors ?? 0) + (data.warnings ?? 0) > 0 && (
+        <div className={s.nodeBadges}>
+          {data.errors ? (
+            <span className={`${s.badge} ${s.badgeError}`}>
+              {data.errors} {data.errors === 1 ? 'error' : 'errors'}
+            </span>
+          ) : null}
+          {data.warnings ? (
+            <span className={`${s.badge} ${s.badgeWarn}`}>
+              {data.warnings} {data.warnings === 1 ? 'note' : 'notes'}
+            </span>
+          ) : null}
         </div>
       )}
       <Handle type="source" position={Position.Right} />
@@ -77,678 +68,338 @@ function CustomNode({ data }: { data: CanvasNodeData }) {
   );
 }
 
-const nodeTypes: NodeTypes = { custom: CustomNode };
+const nodeTypes: NodeTypes = { step: StepNode };
 
-const PALETTE = [
-  {
-    stage: 'connect' as const,
-    label: 'HTTP Source',
-    capabilityType: 'core.http_request',
-    capabilityVersion: 1,
-    defaultSource: { type: 'http' as const, name: '' },
-  },
-  {
-    stage: 'connect' as const,
-    label: 'CSV Source',
-    capabilityType: 'core.parse_csv',
-    capabilityVersion: 1,
-    defaultSource: { type: 'csv' as const, name: '' },
-  },
-  {
-    stage: 'connect' as const,
-    label: 'Browser Source',
-    capabilityType: 'core.browser_fetch',
-    capabilityVersion: 1,
-    defaultSource: { type: 'browser' as const, name: '' },
-  },
-  {
-    stage: 'enrich' as const,
-    label: 'Map Fields',
-    capabilityType: 'core.map_fields',
-    capabilityVersion: 1,
-  },
-  { stage: 'control' as const, label: 'For Each', capabilityType: 'core.for_each', capabilityVersion: 1 },
-  // Coming soon — not yet registered capabilities
-  {
-    stage: 'connect' as const,
-    label: 'MCP Source',
-    capabilityType: 'core.mcp_call',
-    capabilityVersion: 1,
-    comingSoon: true,
-    defaultSource: { type: 'mcp' as const, name: '' },
-  },
-  {
-    stage: 'understand' as const,
-    label: 'Resolve Entities',
-    capabilityType: 'market.resolve_entities',
-    capabilityVersion: 1,
-    comingSoon: true,
-  },
-  {
-    stage: 'understand' as const,
-    label: 'Ingest Observation',
-    capabilityType: 'market.ingest_observation',
-    capabilityVersion: 1,
-    comingSoon: true,
-  },
-  {
-    stage: 'act' as const,
-    label: 'Detect Signal',
-    capabilityType: 'market.detect_signal',
-    capabilityVersion: 1,
-    comingSoon: true,
-  },
-];
-
-let idCounter = 1;
-
-function makeNodeId(base: string): string {
-  const safe =
-    base
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '_')
-      .replace(/^_+|_+$/g, '') || 'node';
-  return `${safe}_${idCounter++}`;
-}
+const isStructuredIssue = (v: unknown): v is CanvasIssue =>
+  typeof v === 'object' && v !== null && typeof (v as CanvasIssue).message === 'string' && 'level' in v;
 
 export default function WorkflowCanvas() {
-  const [nodes, setNodes, onNodesChange] = useNodesState<Node<CanvasNodeData>>([]);
+  const [nodes, setNodes, onNodesChange] = useNodesState<CanvasNode>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
-  const [selected, setSelected] = useState<Node<CanvasNodeData> | null>(null);
-  const [workflowName, setWorkflowName] = useState('New Canvas Workflow');
-  const [showPreview, setShowPreview] = useState(false);
-  const [validationMsg, setValidationMsg] = useState<string | null>(null);
-  const [registerMsg, setRegisterMsg] = useState<string | null>(null);
+  const [title, setTitle] = useState(DEFAULT_TITLE);
+  const [capabilities, setCapabilities] = useState<CanvasCapability[]>([]);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [enabled, setEnabled] = useState(true);
+  const [validated, setValidated] = useState<{ signature: string; issues: CanvasIssue[] } | null>(null);
+  const [banner, setBanner] = useState<Banner | null>(null);
   const [registering, setRegistering] = useState(false);
-  const [sources, setSources] = useState<
-    Array<{ _id: string; key?: string; name?: string; provider?: string }>
-  >([]);
+  const [showPreview, setShowPreview] = useState(false);
+  const [pendingTemplate, setPendingTemplate] = useState<CanvasTemplate | null>(null);
 
   useEffect(() => {
-    fetch('/api/sources?limit=100')
-      .then((r) => (r.ok ? r.json() : Promise.reject(r)))
-      .then((data) => setSources(data.items || []))
-      .catch(() => setSources([]));
+    let live = true;
+    fetch('/api/canvas/capabilities')
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`Couldn't load steps (${r.status})`))))
+      .then((data: { enabled: boolean; items: CanvasCapability[] }) => {
+        if (!live) return;
+        setEnabled(data.enabled);
+        setCapabilities(data.items ?? []);
+      })
+      .catch((e: unknown) => live && setLoadError(e instanceof Error ? e.message : "Couldn't load steps"));
+    return () => {
+      live = false;
+    };
   }, []);
+
+  const spec = useMemo(() => buildSpec(title, nodes, edges), [title, nodes, edges]);
+  const signature = useMemo(() => specSignature(spec), [spec]);
+
+  // Dry-run the graph on the server (debounced). The server is the authority on validity.
+  useEffect(() => {
+    if (!enabled || nodes.length === 0) return;
+    const ctl = new AbortController();
+    const timer = setTimeout(() => {
+      fetch('/api/workflows/validate', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: signature,
+        signal: ctl.signal,
+      })
+        .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
+        .then((data: { issues?: CanvasIssue[] }) => setValidated({ signature, issues: data.issues ?? [] }))
+        .catch(() => undefined);
+    }, 400);
+    return () => {
+      clearTimeout(timer);
+      ctl.abort();
+    };
+    // `signature` is the serialized spec; it is the only input.
+  }, [signature, enabled, nodes.length === 0]);
+
+  const issues = useMemo(
+    () => (nodes.length === 0 ? [] : (validated?.issues ?? [])),
+    [validated, nodes.length],
+  );
+  const checking = nodes.length > 0 && enabled && validated?.signature !== signature;
+  const nodeIds = useMemo(() => new Set(nodes.map((n) => n.id)), [nodes]);
+  const generalIssues = issuesWithoutNode(issues, nodeIds);
+  const totals = countByLevel(issues);
+  const shownBanner = visibleBanner(banner, signature);
+
+  const displayNodes = useMemo(
+    () =>
+      nodes.map((n) => {
+        const c = countByLevel(issuesForNode(issues, n.id));
+        return { ...n, data: { ...n.data, errors: c.errors, warnings: c.warnings } };
+      }),
+    [nodes, issues],
+  );
+
+  const selected = nodes.find((n) => n.selected);
+  const capabilityOf = (type: string, version: number) =>
+    capabilities.find((c) => c.type === type && c.version === version);
 
   const onConnect = useCallback((params: Connection) => setEdges((eds) => addEdge(params, eds)), [setEdges]);
 
-  const addNode = (item: (typeof PALETTE)[number]) => {
-    if (item.comingSoon) return;
-    const id = makeNodeId(item.label);
-    const newNode: Node<CanvasNodeData> = {
-      id,
-      type: 'custom',
-      position: { x: 120 + Math.random() * 220, y: 80 + Math.random() * 180 },
-      data: {
-        label: item.label,
-        stage: item.stage,
-        capabilityType: item.capabilityType,
-        capabilityVersion: item.capabilityVersion,
-        source: item.defaultSource ? { ...item.defaultSource, name: item.label } : undefined,
-      },
-    };
-    setNodes((nds) => [...nds, newNode]);
-    setValidationMsg(null);
+  const addStep = (cap: CanvasCapability) => {
+    setNodes((nds) => {
+      const base = cap.type.split('.').pop() ?? 'step';
+      let n = nds.length + 1;
+      while (nds.some((x) => x.id === `${base}_${n}`)) n += 1;
+      const index = nds.length;
+      const node: CanvasNode = {
+        id: `${base}_${n}`,
+        type: 'step',
+        position: { x: 40 + (index % 3) * 260, y: 60 + Math.floor(index / 3) * 130 },
+        selected: true,
+        data: {
+          label: cap.title,
+          stage: cap.stage,
+          capabilityType: cap.type,
+          capabilityVersion: cap.version,
+          config: initialConfig(cap.type),
+          input: {},
+        },
+      };
+      return [...nds.map((x) => ({ ...x, selected: false })), node];
+    });
   };
 
-  const updateSelected = (patch: Partial<CanvasNodeData>) => {
-    if (!selected) return;
-    setNodes((nds) => nds.map((n) => (n.id === selected.id ? { ...n, data: { ...n.data, ...patch } } : n)));
-    setSelected((s) => (s ? { ...s, data: { ...s.data, ...patch } } : s));
+  const updateNode = (id: string, patch: Partial<CanvasNodeData>) =>
+    setNodes((nds) => nds.map((n) => (n.id === id ? { ...n, data: { ...n.data, ...patch } } : n)));
+
+  const flowRef = useRef<{ fitView: (options?: { padding?: number }) => unknown } | null>(null);
+
+  const applyTemplate = (t: CanvasTemplate) => {
+    const inst = instantiateTemplate(t, capabilities);
+    setNodes(inst.nodes.map((n) => ({ ...n, type: 'step' })));
+    setEdges(inst.edges);
+    // Keep a title the user chose; only replace the default or another template's title.
+    if (title === DEFAULT_TITLE || TEMPLATES.some((x) => x.title === title)) setTitle(inst.title);
+    setPendingTemplate(null);
+    // Show the whole template once the nodes are laid out.
+    setTimeout(() => void flowRef.current?.fitView({ padding: 0.2 }), 50);
   };
 
-  const updateSelectedSource = (patch: Partial<SourceConfig>) => {
-    if (!selected) return;
-    const nextSource = { ...(selected.data.source || { type: 'other' as const, name: '' }), ...patch };
-    updateSelected({ source: nextSource });
-  };
-
-  const generatedSpec = useMemo(() => {
-    const key =
-      workflowName
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, '.')
-        .replace(/^\.+|\.+$/g, '')
-        .replace(/\.{2,}/g, '.') || 'workflow';
-    return {
-      // The server only accepts `canvas.*` keys (ADR-0024).
-      key: `canvas.${key}`,
-      title: workflowName,
-      description:
-        'Created via visual canvas. Sources may be MCP, HTTP, CSV, browser, file, registry, or other.',
-      nodes: nodes.map((n) => ({
-        id: n.id,
-        title: n.data.label,
-        capability: { type: n.data.capabilityType, version: n.data.capabilityVersion },
-        config: n.data.source
-          ? {
-              sourceType: n.data.source.type,
-              sourceName: n.data.source.name,
-              endpoint: n.data.source.endpoint,
-              mcpServer: n.data.source.mcpServer,
-              tool: n.data.source.tool,
-              notes: n.data.source.notes,
-            }
-          : {},
-        input: {},
-      })),
-      edges: edges.map((e) => ({ from: e.source, to: e.target })),
-    };
-  }, [nodes, edges, workflowName]);
-
-  const validate = (): string | null => {
-    if (nodes.length === 0) return 'Add at least one node.';
-    if (!/^[a-z][a-z0-9_.-]{2,127}$/.test(generatedSpec.key)) {
-      return 'Workflow key must start with a letter and contain only lowercase letters, numbers, dots, underscores or hyphens (3–128 chars).';
-    }
-    const ids = new Set(nodes.map((n) => n.id));
-    for (const e of edges) {
-      if (!ids.has(e.source) || !ids.has(e.target)) return 'Edge references a missing node.';
-      if (e.source === e.target) return 'Self-loops are not allowed.';
-    }
-    return null;
+  const chooseTemplate = (t: CanvasTemplate) => {
+    if (nodes.length === 0) applyTemplate(t);
+    else setPendingTemplate(t);
   };
 
   const exportSpec = () => {
-    const err = validate();
-    if (err) {
-      setValidationMsg(err);
-      return;
-    }
-    setValidationMsg(null);
-    const blob = new Blob([JSON.stringify(generatedSpec, null, 2)], { type: 'application/json' });
+    const blob = new Blob([JSON.stringify(spec, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${generatedSpec.key}.workflow.json`;
+    a.download = `${spec.key}.workflow.json`;
     a.click();
     URL.revokeObjectURL(url);
   };
 
   const registerSpec = async () => {
-    const err = validate();
-    if (err) {
-      setValidationMsg(err);
-      setRegisterMsg(null);
+    if (nodes.length === 0) {
+      setBanner({ signature, tone: 'error', message: 'Add at least one step before registering.' });
       return;
     }
-    setValidationMsg(null);
     setRegistering(true);
-    setRegisterMsg(null);
+    setBanner(null);
     try {
       const res = await fetch('/api/workflows', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(generatedSpec),
+        headers: { 'content-type': 'application/json' },
+        body: signature,
       });
-      const data = await res.json().catch(() => ({}));
+      const data = (await res.json().catch(() => ({}))) as {
+        key?: string;
+        version?: number;
+        created?: boolean;
+        error?: { message?: string; issues?: unknown[] };
+        message?: string;
+      };
       if (!res.ok) {
-        setRegisterMsg(data.error?.message || data.message || `Registration failed (${res.status})`);
+        const structured = (data.error?.issues ?? []).filter(isStructuredIssue);
+        if (structured.length > 0) setValidated({ signature, issues: structured });
+        setBanner({
+          signature,
+          tone: 'error',
+          message: data.error?.message ?? data.message ?? `Registration failed (${res.status})`,
+        });
       } else {
-        setRegisterMsg(
-          data.created
-            ? `Registered as ${data.key} (version ${data.version})`
-            : `Already registered as ${data.key} (version ${data.version})`,
-        );
+        setBanner({
+          signature,
+          tone: 'success',
+          message: data.created
+            ? `Registered as ${data.key} (version ${data.version}).`
+            : `Already registered as ${data.key} (version ${data.version}).`,
+        });
       }
     } catch (e) {
-      setRegisterMsg(e instanceof Error ? e.message : 'Network error');
+      setBanner({ signature, tone: 'error', message: e instanceof Error ? e.message : 'Network error' });
     } finally {
       setRegistering(false);
     }
   };
 
-  const loadTemplate = (kind: 'mcp-resolve' | 'http-csv') => {
-    idCounter = 1;
-    if (kind === 'mcp-resolve') {
-      // MCP / resolve / detect are coming soon; use available capabilities only.
-      const n1: Node<CanvasNodeData> = {
-        id: makeNodeId('http'),
-        type: 'custom',
-        position: { x: 80, y: 120 },
-        data: {
-          label: 'HTTP Source',
-          stage: 'connect',
-          capabilityType: 'core.http_request',
-          capabilityVersion: 1,
-          source: { type: 'http', name: 'Company feed', endpoint: 'https://example.com/companies' },
-        },
-      };
-      const n2: Node<CanvasNodeData> = {
-        id: makeNodeId('map'),
-        type: 'custom',
-        position: { x: 360, y: 120 },
-        data: {
-          label: 'Map Fields',
-          stage: 'enrich',
-          capabilityType: 'core.map_fields',
-          capabilityVersion: 1,
-        },
-      };
-      setNodes([n1, n2]);
-      setEdges([{ id: 'e1', source: n1.id, target: n2.id }]);
-      setWorkflowName('HTTP Map Fields');
-    } else {
-      const n1: Node<CanvasNodeData> = {
-        id: makeNodeId('http'),
-        type: 'custom',
-        position: { x: 80, y: 80 },
-        data: {
-          label: 'HTTP Source',
-          stage: 'connect',
-          capabilityType: 'core.http_request',
-          capabilityVersion: 1,
-          source: { type: 'http', name: 'Careers page', endpoint: 'https://example.com/jobs' },
-        },
-      };
-      const n2: Node<CanvasNodeData> = {
-        id: makeNodeId('csv'),
-        type: 'custom',
-        position: { x: 80, y: 220 },
-        data: {
-          label: 'CSV Source',
-          stage: 'connect',
-          capabilityType: 'core.parse_csv',
-          capabilityVersion: 1,
-          source: { type: 'csv', name: 'Directory CSV' },
-        },
-      };
-      const n3: Node<CanvasNodeData> = {
-        id: makeNodeId('map'),
-        type: 'custom',
-        position: { x: 380, y: 150 },
-        data: {
-          label: 'Map Fields',
-          stage: 'enrich',
-          capabilityType: 'core.map_fields',
-          capabilityVersion: 1,
-        },
-      };
-      setNodes([n1, n2, n3]);
-      setEdges([
-        { id: 'e1', source: n1.id, target: n3.id },
-        { id: 'e2', source: n2.id, target: n3.id },
-      ]);
-      setWorkflowName('HTTP + CSV Map');
-    }
-    setSelected(null);
-    setValidationMsg(null);
-  };
+  if (loadError) {
+    return (
+      <p className={`${s.banner} ${s.bannerError}`} role="alert">
+        {loadError}
+      </p>
+    );
+  }
+  if (!enabled) {
+    return (
+      <p className={`${s.banner} ${s.bannerInfo}`} role="status">
+        Canvas authoring is turned off on this deployment (CANVAS_AUTHORING_ENABLED).
+      </p>
+    );
+  }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: 'calc(100vh - 160px)', gap: 8 }}>
-      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+    <div className={s.page}>
+      <div className={s.toolbar}>
         <input
-          value={workflowName}
-          onChange={(e) => setWorkflowName(e.target.value)}
-          style={{
-            padding: '6px 10px',
-            border: '1px solid #d1d5db',
-            borderRadius: 6,
-            fontSize: 14,
-            minWidth: 240,
-          }}
+          className={s.titleInput}
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          aria-label="Workflow name"
           placeholder="Workflow name"
         />
-        <button
-          onClick={() => loadTemplate('mcp-resolve')}
-          style={{
-            padding: '6px 12px',
-            border: '1px solid #d1d5db',
-            borderRadius: 6,
-            background: '#fff',
-            cursor: 'pointer',
-          }}
-        >
-          Template: MCP → Resolve → Signal
-        </button>
-        <button
-          onClick={() => loadTemplate('http-csv')}
-          style={{
-            padding: '6px 12px',
-            border: '1px solid #d1d5db',
-            borderRadius: 6,
-            background: '#fff',
-            cursor: 'pointer',
-          }}
-        >
-          Template: HTTP + CSV → Resolve
-        </button>
-        <button
-          onClick={exportSpec}
-          style={{
-            padding: '6px 14px',
-            background: '#2563eb',
-            color: '#fff',
-            border: 'none',
-            borderRadius: 6,
-            cursor: 'pointer',
-          }}
-        >
-          Export Spec
-        </button>
-        <button
-          onClick={registerSpec}
-          disabled={registering}
-          style={{
-            padding: '6px 14px',
-            background: '#16a34a',
-            color: '#fff',
-            border: 'none',
-            borderRadius: 6,
-            cursor: 'pointer',
-            opacity: registering ? 0.6 : 1,
-          }}
-        >
-          {registering ? 'Registering…' : 'Register Workflow'}
-        </button>
-        <button
-          onClick={() => setShowPreview((v) => !v)}
-          style={{
-            padding: '6px 12px',
-            border: '1px solid #d1d5db',
-            borderRadius: 6,
-            background: '#fff',
-            cursor: 'pointer',
-          }}
-        >
-          {showPreview ? 'Hide' : 'Show'} Spec Preview
-        </button>
-      </div>
-      {validationMsg && (
-        <div
-          style={{
-            padding: '8px 12px',
-            background: '#fef2f2',
-            color: '#991b1b',
-            borderRadius: 6,
-            fontSize: 13,
-          }}
-        >
-          {validationMsg}
-        </div>
-      )}
-      {registerMsg && (
-        <div
-          style={{
-            padding: '8px 12px',
-            background:
-              registerMsg.startsWith('Registered') || registerMsg.startsWith('Already')
-                ? '#f0fdf4'
-                : '#fef2f2',
-            color:
-              registerMsg.startsWith('Registered') || registerMsg.startsWith('Already')
-                ? '#166534'
-                : '#991b1b',
-            borderRadius: 6,
-            fontSize: 13,
-          }}
-        >
-          {registerMsg}
-        </div>
-      )}
-      <div
-        style={{
-          display: 'flex',
-          flex: 1,
-          border: '1px solid #e5e7eb',
-          borderRadius: 8,
-          overflow: 'hidden',
-          minHeight: 480,
-        }}
-      >
-        {/* Palette */}
-        <div
-          style={{
-            width: 220,
-            background: '#f9fafb',
-            borderRight: '1px solid #e5e7eb',
-            padding: 12,
-            overflowY: 'auto',
-          }}
-        >
-          <div style={{ fontWeight: 600, marginBottom: 12 }}>Node Palette</div>
-          {(['connect', 'understand', 'enrich', 'act', 'control'] as const).map((stage) => (
-            <div key={stage} style={{ marginBottom: 12 }}>
-              <div
-                style={{
-                  fontSize: 11,
-                  fontWeight: 600,
-                  textTransform: 'uppercase',
-                  color: STAGE_COLORS[stage],
-                  marginBottom: 4,
-                }}
-              >
-                {stage}
-              </div>
-              {PALETTE.filter((p) => p.stage === stage).map((item) => (
-                <button
-                  key={item.label}
-                  onClick={() => addNode(item)}
-                  disabled={item.comingSoon}
-                  style={{
-                    display: 'block',
-                    width: '100%',
-                    textAlign: 'left',
-                    padding: '6px 8px',
-                    marginBottom: 4,
-                    border: '1px solid #e5e7eb',
-                    borderRadius: 6,
-                    background: item.comingSoon ? '#f3f4f6' : '#fff',
-                    cursor: item.comingSoon ? 'not-allowed' : 'pointer',
-                    fontSize: 12,
-                    color: item.comingSoon ? '#9ca3af' : undefined,
-                    opacity: item.comingSoon ? 0.7 : 1,
-                  }}
-                >
-                  {item.label}
-                  {item.comingSoon && <span style={{ marginLeft: 6, fontSize: 10 }}>coming soon</span>}
-                </button>
-              ))}
-            </div>
+        <div className={s.toolbarGroup} role="group" aria-label="Templates">
+          <span className={s.toolbarLabel}>Start from</span>
+          {TEMPLATES.map((t) => (
+            <Button
+              key={t.id}
+              size="sm"
+              onClick={() => chooseTemplate(t)}
+              disabled={capabilities.length === 0}
+            >
+              {t.name}
+            </Button>
           ))}
         </div>
+        <span className={s.spacer} />
+        {nodes.length > 0 && (
+          <span className={s.summary} aria-live="polite">
+            {checking
+              ? 'Checking…'
+              : totals.errors > 0
+                ? `${totals.errors} ${totals.errors === 1 ? 'error' : 'errors'} to fix`
+                : totals.warnings > 0
+                  ? `Ready · ${totals.warnings} ${totals.warnings === 1 ? 'note' : 'notes'}`
+                  : 'Ready to register'}
+          </span>
+        )}
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => setShowPreview((v) => !v)}
+          aria-pressed={showPreview}
+        >
+          {showPreview ? 'Hide spec' : 'Show spec'}
+        </Button>
+        <Button size="sm" onClick={exportSpec} disabled={nodes.length === 0}>
+          Export spec
+        </Button>
+        <Button
+          size="sm"
+          variant="primary"
+          onClick={registerSpec}
+          pending={registering}
+          pendingLabel="Registering…"
+        >
+          Register workflow
+        </Button>
+      </div>
 
-        {/* Canvas */}
-        <div style={{ flex: 1, position: 'relative' }}>
+      {shownBanner && (
+        <div
+          className={`${s.banner} ${shownBanner.tone === 'success' ? s.bannerSuccess : s.bannerError}`}
+          role={shownBanner.tone === 'success' ? 'status' : 'alert'}
+        >
+          {shownBanner.message}
+        </div>
+      )}
+      {generalIssues.some((i) => i.level === 'error') && (
+        <div className={`${s.banner} ${s.bannerError}`} role="status">
+          Problems that are not tied to one step:
+          <ul className={s.bannerList}>
+            {generalIssues
+              .filter((i) => i.level === 'error')
+              .map((i, n) => (
+                <li key={`${i.path}-${n}`}>{i.message}</li>
+              ))}
+          </ul>
+        </div>
+      )}
+
+      <div className={s.workspace}>
+        <Palette capabilities={capabilities} onAdd={addStep} />
+        <div className={s.flow}>
           <ReactFlow
-            nodes={nodes}
+            nodes={displayNodes}
             edges={edges}
             onNodesChange={onNodesChange}
             onEdgesChange={onEdgesChange}
             onConnect={onConnect}
             nodeTypes={nodeTypes}
-            onNodeClick={(_, node) => setSelected(node)}
             fitView
+            onInit={(instance) => {
+              flowRef.current = instance;
+            }}
+            proOptions={{ hideAttribution: true }}
           >
+            <Background variant={BackgroundVariant.Dots} gap={18} />
+            <MiniMap pannable zoomable />
             <Controls />
-            <MiniMap />
-            <Background variant={BackgroundVariant.Dots} gap={12} size={1} />
           </ReactFlow>
-        </div>
-
-        {/* Inspector */}
-        <div
-          style={{
-            width: 300,
-            background: '#f9fafb',
-            borderLeft: '1px solid #e5e7eb',
-            padding: 12,
-            overflowY: 'auto',
-          }}
-        >
-          <div style={{ fontWeight: 600, marginBottom: 12 }}>Inspector</div>
-          {!selected ? (
-            <div style={{ color: '#6b7280', fontSize: 13 }}>
-              Select a node to configure it. Sources can be MCP, HTTP, CSV, or any other type.
-            </div>
-          ) : (
-            <div>
-              <div style={{ marginBottom: 8 }}>
-                <strong>{selected.data.label}</strong>
-                <div style={{ fontSize: 12, color: '#6b7280' }}>
-                  {selected.data.capabilityType}@{selected.data.capabilityVersion}
-                </div>
-              </div>
-              <label style={{ display: 'block', fontSize: 12, marginBottom: 4 }}>Label</label>
-              <input
-                value={selected.data.label}
-                onChange={(e) => updateSelected({ label: e.target.value })}
-                style={{
-                  width: '100%',
-                  padding: 6,
-                  marginBottom: 8,
-                  borderRadius: 4,
-                  border: '1px solid #d1d5db',
-                }}
-              />
-              {selected.data.source && (
-                <div>
-                  {sources.length > 0 && (
-                    <>
-                      <label style={{ display: 'block', fontSize: 12, marginBottom: 4 }}>
-                        Use existing source
-                      </label>
-                      <select
-                        value=""
-                        onChange={(e) => {
-                          const id = e.target.value;
-                          const s = sources.find((x) => x._id === id);
-                          if (s) {
-                            updateSelectedSource({
-                              name: s.key || s.name || s._id,
-                              notes: `Linked to existing source ${s.name || s.key || s._id}`,
-                            });
-                          }
-                        }}
-                        style={{
-                          width: '100%',
-                          padding: 6,
-                          marginBottom: 8,
-                          borderRadius: 4,
-                          border: '1px solid #d1d5db',
-                        }}
-                      >
-                        <option value="">— select to prefill —</option>
-                        {sources.map((s) => (
-                          <option key={s._id} value={s._id}>
-                            {s.name || s.key || s._id} {s.provider ? `(${s.provider})` : ''}
-                          </option>
-                        ))}
-                      </select>
-                    </>
-                  )}
-                  <label style={{ display: 'block', fontSize: 12, marginBottom: 4 }}>Source type</label>
-                  <select
-                    value={selected.data.source.type}
-                    onChange={(e) => updateSelectedSource({ type: e.target.value as SourceType })}
-                    style={{
-                      width: '100%',
-                      padding: 6,
-                      marginBottom: 8,
-                      borderRadius: 4,
-                      border: '1px solid #d1d5db',
-                    }}
-                  >
-                    <option value="mcp">MCP</option>
-                    <option value="http">HTTP</option>
-                    <option value="csv">CSV</option>
-                    <option value="browser">Browser</option>
-                    <option value="file">File</option>
-                    <option value="registry">Registry</option>
-                    <option value="other">Other</option>
-                  </select>
-                  <label style={{ display: 'block', fontSize: 12, marginBottom: 4 }}>Name / key</label>
-                  <input
-                    value={selected.data.source.name}
-                    onChange={(e) => updateSelectedSource({ name: e.target.value })}
-                    style={{
-                      width: '100%',
-                      padding: 6,
-                      marginBottom: 8,
-                      borderRadius: 4,
-                      border: '1px solid #d1d5db',
-                    }}
-                  />
-                  {selected.data.source.type === 'mcp' && (
-                    <>
-                      <label style={{ display: 'block', fontSize: 12, marginBottom: 4 }}>MCP server</label>
-                      <input
-                        value={selected.data.source.mcpServer || ''}
-                        onChange={(e) => updateSelectedSource({ mcpServer: e.target.value })}
-                        placeholder="e.g. company-data"
-                        style={{
-                          width: '100%',
-                          padding: 6,
-                          marginBottom: 8,
-                          borderRadius: 4,
-                          border: '1px solid #d1d5db',
-                        }}
-                      />
-                      <label style={{ display: 'block', fontSize: 12, marginBottom: 4 }}>Tool</label>
-                      <input
-                        value={selected.data.source.tool || ''}
-                        onChange={(e) => updateSelectedSource({ tool: e.target.value })}
-                        placeholder="e.g. fetch_company"
-                        style={{
-                          width: '100%',
-                          padding: 6,
-                          marginBottom: 8,
-                          borderRadius: 4,
-                          border: '1px solid #d1d5db',
-                        }}
-                      />
-                    </>
-                  )}
-                  {(selected.data.source.type === 'http' || selected.data.source.type === 'browser') && (
-                    <>
-                      <label style={{ display: 'block', fontSize: 12, marginBottom: 4 }}>
-                        Endpoint / URL
-                      </label>
-                      <input
-                        value={selected.data.source.endpoint || ''}
-                        onChange={(e) => updateSelectedSource({ endpoint: e.target.value })}
-                        placeholder="https://..."
-                        style={{
-                          width: '100%',
-                          padding: 6,
-                          marginBottom: 8,
-                          borderRadius: 4,
-                          border: '1px solid #d1d5db',
-                        }}
-                      />
-                    </>
-                  )}
-                  <label style={{ display: 'block', fontSize: 12, marginBottom: 4 }}>Notes</label>
-                  <textarea
-                    value={selected.data.source.notes || ''}
-                    onChange={(e) => updateSelectedSource({ notes: e.target.value })}
-                    rows={3}
-                    style={{ width: '100%', padding: 6, borderRadius: 4, border: '1px solid #d1d5db' }}
-                  />
-                </div>
-              )}
+          {nodes.length === 0 && (
+            <div className={s.empty}>
+              <p>Add a step from the list, or start from a template.</p>
             </div>
           )}
         </div>
+        {selected ? (
+          <Inspector
+            key={selected.id}
+            nodeId={selected.id}
+            data={selected.data}
+            capability={capabilityOf(selected.data.capabilityType, selected.data.capabilityVersion)}
+            capabilities={capabilities}
+            issues={issuesForNode(issues, selected.id)}
+            onChange={(patch) => updateNode(selected.id, patch)}
+          />
+        ) : (
+          <InspectorEmpty />
+        )}
       </div>
-      {showPreview && (
-        <pre
-          style={{
-            margin: 0,
-            padding: 12,
-            background: '#111827',
-            color: '#e5e7eb',
-            borderRadius: 8,
-            fontSize: 12,
-            maxHeight: 220,
-            overflow: 'auto',
-          }}
-        >
-          {JSON.stringify(generatedSpec, null, 2)}
-        </pre>
-      )}
+
+      {showPreview && <pre className={s.previewPane}>{JSON.stringify(spec, null, 2)}</pre>}
+
+      <Dialog
+        open={pendingTemplate !== null}
+        onClose={() => setPendingTemplate(null)}
+        title="Replace the current canvas?"
+        description="Starting from a template replaces the steps and connections on the canvas."
+        footer={
+          <div className={s.dialogActions}>
+            <Button onClick={() => setPendingTemplate(null)}>Keep my canvas</Button>
+            <Button variant="primary" onClick={() => pendingTemplate && applyTemplate(pendingTemplate)}>
+              Replace with template
+            </Button>
+          </div>
+        }
+      />
     </div>
   );
 }

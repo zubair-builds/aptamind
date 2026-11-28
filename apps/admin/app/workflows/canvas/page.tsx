@@ -9,7 +9,7 @@ export default function CanvasPage() {
     <>
       <PageHeader
         title="Workflow Canvas"
-        subtitle="Visually compose Connect → Understand → Enrich → Act pipelines. Sources can be MCP, HTTP, CSV, browser, file, registry, or other."
+        subtitle="Build a workflow from steps: fetch data, parse it, then map, filter or loop over it. The server checks the graph as you edit."
       />
       <div style={{ marginBottom: 12 }}>
         <Link href="/workflows" className="small">
