@@ -1,0 +1,345 @@
+@layer reset, tokens, base, components, utilities;
+
+@layer components {
+  .page {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-8);
+    height: calc(100vh - 160px);
+    min-height: 560px;
+  }
+
+  .toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-8);
+    align-items: center;
+  }
+
+  .titleInput {
+    min-width: 240px;
+    height: var(--control);
+    padding: 0 var(--space-8);
+    font-size: var(--text-lg);
+  }
+
+  .toolbarGroup {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-6);
+    align-items: center;
+  }
+
+  .toolbarLabel {
+    font-size: var(--text-sm);
+    color: var(--text-tertiary);
+  }
+
+  .spacer {
+    flex: 1;
+  }
+
+  .checking {
+    font-size: var(--text-sm);
+    color: var(--text-tertiary);
+  }
+
+  .summary {
+    display: inline-flex;
+    gap: var(--space-6);
+    align-items: center;
+    font-size: var(--text-sm);
+  }
+
+  /* ---- banners (state is text + tone, never colour alone) ---- */
+  .banner {
+    padding: var(--space-8) var(--space-12);
+    border: 1px solid transparent;
+    border-radius: var(--radius);
+    font-size: var(--text-md);
+    line-height: var(--text-md-lh);
+  }
+
+  .bannerSuccess {
+    background: var(--tone-success-bg);
+    color: var(--tone-success-fg);
+    border-color: var(--tone-success-dot);
+  }
+
+  .bannerError {
+    background: var(--tone-danger-bg);
+    color: var(--tone-danger-fg);
+    border-color: var(--tone-danger-dot);
+  }
+
+  .bannerInfo {
+    background: var(--tone-info-bg);
+    color: var(--tone-info-fg);
+    border-color: var(--tone-info-dot);
+  }
+
+  .bannerList {
+    margin: var(--space-4) 0 0;
+    padding-left: var(--space-16);
+  }
+
+  /* ---- three-column workspace ---- */
+  .workspace {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    overflow: hidden;
+    background: var(--bg-surface);
+  }
+
+  .palette {
+    width: 220px;
+    flex: none;
+    padding: var(--space-12);
+    overflow-y: auto;
+    background: var(--bg-subtle);
+    border-right: 1px solid var(--border);
+  }
+
+  .paletteTitle {
+    margin: 0 0 var(--space-12);
+    font-size: var(--text-lg);
+    font-weight: var(--weight-semibold);
+  }
+
+  .stageHeading {
+    margin: var(--space-12) 0 var(--space-6);
+    font-size: var(--text-xs);
+    font-weight: var(--weight-semibold);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-secondary);
+  }
+
+  .paletteItem {
+    display: block;
+    width: 100%;
+    margin-bottom: var(--space-4);
+    padding: var(--space-6) var(--space-8);
+    text-align: left;
+    font-weight: var(--weight-medium);
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    color: var(--text);
+    cursor: pointer;
+  }
+
+  .paletteItem:hover {
+    background: var(--bg-hover);
+  }
+
+  .paletteItem small {
+    display: block;
+    font-weight: var(--weight-regular);
+    color: var(--text-tertiary);
+    font-size: var(--text-xs);
+  }
+
+  .flow {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+    /* React Flow reads these; map them to the admin tokens so light and dark follow the theme. */
+    --xy-background-color: var(--bg-app);
+    --xy-background-pattern-color: var(--border-strong);
+    --xy-edge-stroke: var(--border-control);
+    --xy-edge-stroke-selected: var(--accent);
+    --xy-connectionline-stroke: var(--accent);
+    --xy-handle-background-color: var(--bg-surface);
+    --xy-handle-border-color: var(--border-control);
+    --xy-minimap-background-color: var(--bg-surface);
+    --xy-minimap-mask-background-color: var(--scrim);
+    --xy-controls-button-background-color: var(--bg-surface);
+    --xy-controls-button-background-color-hover: var(--bg-hover);
+    --xy-controls-button-color: var(--text);
+    --xy-controls-button-border-color: var(--border);
+    --xy-attribution-background-color: var(--bg-surface);
+  }
+
+  .empty {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    pointer-events: none;
+    color: var(--text-tertiary);
+    font-size: var(--text-md);
+    text-align: center;
+    padding: var(--space-24);
+  }
+
+  /* ---- node card ---- */
+  .node {
+    min-width: 200px;
+    padding: var(--space-8) var(--space-12);
+    border: 1px solid var(--border-strong);
+    border-left-width: 4px;
+    border-radius: var(--radius-lg);
+    background: var(--bg-surface);
+    color: var(--text);
+    font-size: var(--text-md);
+    box-shadow: var(--shadow-popover);
+  }
+
+  .nodeSelected {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+
+  .stage-connect {
+    border-left-color: var(--tone-info-dot);
+  }
+  .stage-understand {
+    border-left-color: var(--tone-warning-dot);
+  }
+  .stage-enrich {
+    border-left-color: var(--tone-success-dot);
+  }
+  .stage-act {
+    border-left-color: var(--tone-accent-dot);
+  }
+  .stage-control {
+    border-left-color: var(--tone-neutral-dot);
+  }
+
+  .nodeLabel {
+    font-weight: var(--weight-semibold);
+  }
+
+  .nodeType {
+    margin-top: var(--space-2);
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    color: var(--text-tertiary);
+  }
+
+  .nodeBadges {
+    display: flex;
+    gap: var(--space-6);
+    margin-top: var(--space-6);
+    font-size: var(--text-xs);
+  }
+
+  .badge {
+    padding: 0 var(--space-6);
+    border-radius: var(--radius-full);
+    font-weight: var(--weight-medium);
+  }
+
+  .badgeError {
+    background: var(--tone-danger-bg);
+    color: var(--tone-danger-fg);
+  }
+
+  .badgeWarn {
+    background: var(--tone-warning-bg);
+    color: var(--tone-warning-fg);
+  }
+
+  /* ---- inspector ---- */
+  .inspector {
+    width: var(--panel-width);
+    flex: none;
+    overflow-y: auto;
+    padding: var(--space-12);
+    border-left: 1px solid var(--border);
+    background: var(--bg-surface);
+  }
+
+  .inspectorTitle {
+    margin: 0 0 var(--space-4);
+    font-size: var(--text-xl);
+    line-height: var(--text-xl-lh);
+  }
+
+  .inspectorMeta {
+    margin: 0 0 var(--space-12);
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    color: var(--text-tertiary);
+  }
+
+  .section {
+    margin: var(--space-16) 0 var(--space-8);
+    font-size: var(--text-sm);
+    font-weight: var(--weight-semibold);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-secondary);
+  }
+
+  .nodeField {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+    margin-bottom: var(--space-8);
+    font-size: var(--text-sm);
+  }
+
+  .nodeField input {
+    height: var(--control-sm);
+  }
+
+  .hint {
+    margin: var(--space-4) 0 0;
+    font-size: var(--text-sm);
+    color: var(--text-tertiary);
+  }
+
+  .issueList {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+  }
+
+  .issue {
+    padding: var(--space-6) var(--space-8);
+    border-radius: var(--radius);
+    font-size: var(--text-sm);
+  }
+
+  .issueError {
+    background: var(--tone-danger-bg);
+    color: var(--tone-danger-fg);
+  }
+
+  .issueWarn {
+    background: var(--tone-warning-bg);
+    color: var(--tone-warning-fg);
+  }
+
+  .issuePath {
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+  }
+
+  .previewPane {
+    margin: 0;
+    padding: var(--space-12);
+    max-height: 220px;
+    overflow: auto;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background: var(--bg-subtle);
+    color: var(--text);
+    font-family: var(--font-mono);
+    font-size: var(--text-sm);
+  }
+
+  .dialogActions {
+    display: flex;
+    justify-content: flex-end;
+    gap: var(--space-8);
+  }
+}
