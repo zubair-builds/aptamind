@@ -32,10 +32,12 @@ function InputField({
   onChange: (text: string) => void;
 }) {
   const errId = `${id}-error`;
+  const helpId = `${id}-help`;
+  const describedBy = [row.description ? helpId : null, error ? errId : null].filter(Boolean).join(' ');
   const common = {
     id,
     'aria-invalid': error ? true : undefined,
-    'aria-describedby': error ? errId : undefined,
+    'aria-describedby': describedBy || undefined,
   } as const;
   return (
     <div className={s.cell}>
@@ -76,7 +78,11 @@ function InputField({
           )}
         </>
       )}
-      {row.description && <span className={s.help}>{row.description}</span>}
+      {row.description && (
+        <span id={helpId} className={s.help}>
+          {row.description}
+        </span>
+      )}
       {error && (
         <p id={errId} className={s.error} role="alert">
           {error}
@@ -157,12 +163,20 @@ export function RunPanel({
                     {labels[id] ?? id}
                     <StatusBadge value={state} />
                   </span>
-                  {state === 'FAILED' && view.errors[id] && <p className={r.stepError}>{view.errors[id]}</p>}
+                  {state === 'FAILED' && view.errors[id] && (
+                    <p role="status" className={r.stepError}>
+                      {view.errors[id]}
+                    </p>
+                  )}
                 </li>
               ))}
             </ul>
           )}
-          {view.pollError && <p className={s.help}>Couldn&apos;t refresh the run status. Trying again.</p>}
+          {view.pollError && (
+            <p role="status" className={s.help}>
+              Couldn&apos;t refresh the run status. Trying again.
+            </p>
+          )}
           {needsWorkerHint(view, now) && (
             <p role="status" className={s.help}>
               This run has not started yet. Check that a worker is running (pnpm dev:worker) and consuming the

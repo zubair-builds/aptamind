@@ -576,7 +576,7 @@ export default function WorkflowCanvas() {
             size="sm"
             onClick={() => void saveWorkflow(false)}
             disabled={registering || blockReason !== null}
-            aria-describedby={blockReason ? 'save-block-reason' : undefined}
+            aria-describedby={blockReason && stepCount > 0 ? 'save-block-reason' : undefined}
           >
             Save
           </Button>
@@ -585,9 +585,9 @@ export default function WorkflowCanvas() {
             variant="primary"
             onClick={() => void saveWorkflow(true)}
             pending={registering}
-            pendingLabel="Saving…"
+            pendingLabel={saved?.signature === signature ? 'Starting run…' : 'Saving…'}
             disabled={blockReason !== null}
-            aria-describedby={blockReason ? 'save-block-reason' : undefined}
+            aria-describedby={blockReason && stepCount > 0 ? 'save-block-reason' : undefined}
           >
             {saved?.signature === signature ? 'Run' : 'Save & Run'}
           </Button>

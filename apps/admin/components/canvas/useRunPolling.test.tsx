@@ -72,4 +72,27 @@ describe('useRunPolling', () => {
     });
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
+
+  it('does not start a second request when the tab is shown while one is in flight', async () => {
+    let resolveFirst: (v: unknown) => void = () => {};
+    const fetchMock = vi
+      .fn()
+      .mockImplementationOnce(() => new Promise((r) => (resolveFirst = r)))
+      .mockResolvedValue(ok(detail('RUNNING', 'RUNNING')));
+    vi.stubGlobal('fetch', fetchMock);
+    renderHook(() => useRunPolling(start));
+    await act(async () => {});
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      resolveFirst(ok(detail('RUNNING', 'RUNNING')));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1600);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
 });

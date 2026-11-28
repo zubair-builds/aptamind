@@ -57,7 +57,9 @@ describe('RunPanel', () => {
         })}
       />,
     );
-    expect(screen.getByRole('status').getAttribute('aria-live')).toBe('polite');
+    expect(screen.getByText('Run failed').closest('[role="status"]')?.getAttribute('aria-live')).toBe(
+      'polite',
+    );
     expect(screen.getByText('Run failed')).toBeTruthy();
     expect(screen.getByRole('link', { name: 'Open run in Runs' }).getAttribute('href')).toBe('/runs/run1');
     expect(screen.getByRole('link', { name: 'View workflow' }).getAttribute('href')).toBe(
@@ -75,5 +77,27 @@ describe('RunPanel', () => {
     expect(screen.getByText(/Check that a worker is running/)).toBeTruthy();
     rerender(<RunPanel {...base} view={view({ state: 'COMPLETED', startedAt: old, lastProgressAt: old })} />);
     expect(screen.queryByText(/worker/i)).toBeNull();
+  });
+
+  it('ties a field to its description and its error', () => {
+    render(
+      <RunPanel
+        {...base}
+        view={null}
+        errors={{ url: 'Enter a valid URL.' }}
+        rows={[{ name: 'url', type: 'string', required: true, description: 'Address to download' }]}
+      />,
+    );
+    const ids = screen.getByLabelText('url (required)').getAttribute('aria-describedby')?.split(' ');
+    expect(ids).toHaveLength(2);
+    expect(ids?.map((id) => document.getElementById(id)?.textContent)).toEqual([
+      'Address to download',
+      'Enter a valid URL.',
+    ]);
+  });
+
+  it('announces a failed refresh', () => {
+    render(<RunPanel {...base} view={view({ pollError: 'down' })} />);
+    expect(screen.getByText(/Couldn't refresh the run status/).getAttribute('role')).toBe('status');
   });
 });

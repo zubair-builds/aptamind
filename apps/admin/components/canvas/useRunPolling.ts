@@ -38,6 +38,7 @@ export function useRunPolling(start: RunStart | null): RunView | null {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let ctl: AbortController | undefined;
     let stopped = false;
+    let inFlight = false;
 
     const schedule = () => {
       const delay = pollDelay(current);
@@ -48,7 +49,8 @@ export function useRunPolling(start: RunStart | null): RunView | null {
     async function poll() {
       timer = undefined;
       if (stopped || isTerminalRun(current.state)) return;
-      if (document.hidden) return; // resumes on visibilitychange
+      if (document.hidden || inFlight) return; // resumes on visibilitychange
+      inFlight = true;
       ctl = new AbortController();
       try {
         const res = await fetch(`/api/runs/${encodeURIComponent(runId!)}`, { signal: ctl.signal });
@@ -59,13 +61,15 @@ export function useRunPolling(start: RunStart | null): RunView | null {
         if (stopped || (e instanceof DOMException && e.name === 'AbortError')) return;
         current = applyPollError(current, e instanceof Error ? e.message : "Couldn't read the run");
       }
+      inFlight = false;
       if (stopped) return;
       setView(current);
       schedule();
     }
 
     const onVisible = () => {
-      if (document.hidden || stopped || timer !== undefined || isTerminalRun(current.state)) return;
+      if (document.hidden || stopped || inFlight || timer !== undefined || isTerminalRun(current.state))
+        return;
       void poll();
     };
     document.addEventListener('visibilitychange', onVisible);
