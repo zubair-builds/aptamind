@@ -1,8 +1,16 @@
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import { jsonObjectSchema, NotFoundError, pageQuerySchema } from '@aptamind/contracts';
 import type { Platform } from '@aptamind/platform';
-import { workflowSpecSchema } from '@aptamind/workflow-sdk';
+import { validateCanvasSpec, type CanvasIssue } from '../canvas-lint';
+import {
+  allowedCanvasCapabilityTypes,
+  canvasAuthoringEnabled,
+  canvasStage,
+  classifyCapability,
+  isReservedWorkflowKey,
+  stampCanvasLabels,
+} from '../canvas-policy';
 
 export async function workflowRoutes(app: FastifyInstance, { platform }: { platform: Platform }) {
   const { runtime, artifactAccess, workflowAccess } = platform;
@@ -114,29 +122,63 @@ export async function workflowRoutes(app: FastifyInstance, { platform }: { platf
     return { ...detail, artifacts: await artifactAccess.listableRunArtifacts(detail.run, detail.artifacts) };
   });
 
-  app.post('/api/workflows', async (req, reply) => {
-    const spec = workflowSpecSchema.parse(req.body);
+  /** Canvas write routes are refused when CANVAS_AUTHORING_ENABLED is off (ADR-0024). */
+  const canvasDisabled = (reply: FastifyReply) =>
+    reply.status(403).send({
+      error: { code: 'forbidden', message: 'Canvas authoring is disabled (CANVAS_AUTHORING_ENABLED).' },
+    });
 
-    // Reject any node whose capability is not registered (same registry as /api/capabilities).
-    const unknown = spec.nodes
-      .filter((n) => !runtime.registry.has(n.capability))
-      .map((n) => `${n.capability.type}@${n.capability.version}`);
-    if (unknown.length > 0) {
-      return reply.status(400).send({
-        error: {
-          code: 'validation_error',
-          message: `Unknown step types: ${[...new Set(unknown)].join(', ')}`,
-        },
+  /** The capabilities a canvas workflow may use, with their schemas (the palette's source). */
+  app.get('/api/canvas/capabilities', async () => {
+    if (!canvasAuthoringEnabled()) return { enabled: false, items: [] };
+    const allowed = new Set(allowedCanvasCapabilityTypes());
+    return {
+      enabled: true,
+      items: runtime.registry
+        .list()
+        .filter((c) => allowed.has(c.type))
+        .map((c) => ({
+          ...runtime.registry.describe(c),
+          stage: canvasStage(c.type),
+          tier: classifyCapability(c.type),
+        })),
+    };
+  });
+
+  /** Dry run: policy + runtime static checks + wiring lint, as structured per-node issues. */
+  app.post('/api/workflows/validate', async (req, reply) => {
+    if (!canvasAuthoringEnabled()) return canvasDisabled(reply);
+    const { ok, issues } = validateCanvasSpec(runtime.registry, req.body);
+    return { ok, issues };
+  });
+
+  const summarize = (issues: CanvasIssue[]): string => {
+    const errors = issues.filter((i) => i.level === 'error');
+    const unknown = [
+      ...new Set(
+        errors
+          .filter((i) => i.code === 'unknown_capability')
+          .map((i) => i.message.replace(/^Unknown step type /, '')),
+      ),
+    ];
+    if (unknown.length > 0) return `Unknown step types: ${unknown.join(', ')}`;
+    return `Workflow is invalid: ${errors[0]?.message ?? 'see issues'}${errors.length > 1 ? ` (+${errors.length - 1} more)` : ''}`;
+  };
+
+  app.post('/api/workflows', async (req, reply) => {
+    if (!canvasAuthoringEnabled()) return canvasDisabled(reply);
+    const { ok, issues, spec } = validateCanvasSpec(runtime.registry, req.body);
+
+    // Canvas must never create or version private-domain or code-owned workflows.
+    const key = spec?.key ?? '';
+    if (spec && (isReservedWorkflowKey(key) || !workflowAccess.startableGenerically(key))) {
+      return reply.status(403).send({
+        error: { code: 'forbidden', message: `Workflow key ${key} is reserved. Choose a different key.` },
       });
     }
-
-    // Canvas must never create or version private-domain workflows.
-    if (spec.key.startsWith('professional.') || !workflowAccess.startableGenerically(spec.key)) {
-      return reply.status(403).send({
-        error: {
-          code: 'forbidden',
-          message: `Workflow key ${spec.key} is reserved. Choose a different key.`,
-        },
+    if (!ok || !spec) {
+      return reply.status(400).send({
+        error: { code: 'validation_error', message: summarize(issues), issues },
       });
     }
 
@@ -151,11 +193,13 @@ export async function workflowRoutes(app: FastifyInstance, { platform }: { platf
       });
     }
 
-    const result = await runtime.catalog.register(spec);
+    // Everything registered here is canvas-origin: the label rides on every run of the workflow.
+    const result = await runtime.catalog.register({ ...spec, labels: stampCanvasLabels(spec.labels) });
     return reply.status(result.created ? 201 : 200).send({
       key: spec.key,
       version: result.version.version,
       created: result.created,
+      issues,
     });
   });
 

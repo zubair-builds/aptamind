@@ -95,6 +95,9 @@ function auditArgs(args: StartWorkflowRunInput) {
 async function startRun(deps: RunToolDeps, args: StartWorkflowRunInput) {
   const { platform } = deps;
   const { workflowKey, input } = args;
+  // Canvas-authored workflows are never startable over MCP, even if allowlisted by mistake (ADR-0024).
+  if (workflowKey.toLowerCase().startsWith('canvas.'))
+    throw new McpCallError('denied', 'workflow_not_allowed');
   if (!deps.runAllowlist.includes(workflowKey)) throw new McpCallError('denied', 'workflow_not_allowed');
   // A private domain's workflow is refused like an unknown one, even if allowlisted by mistake.
   if (!platform.workflowAccess.startableGenerically(workflowKey))
