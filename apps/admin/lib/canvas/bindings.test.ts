@@ -326,3 +326,50 @@ describe('rebinding after a connection is removed', () => {
     });
   });
 });
+
+describe('auto-wire against the shapes the server really serves', () => {
+  // Parse CSV / Parse JSON: `artifact` and `text` are both optional properties; one is needed at run time.
+  const real: CanvasCapability[] = [
+    CAPS[0]!,
+    cap(
+      'core.parse_csv',
+      { type: 'object', properties: { artifact: { type: 'object' }, text: { type: 'string' } } },
+      CAPS[1]!.outputSchema,
+    ),
+    cap(
+      'core.parse_json',
+      { type: 'object', properties: { artifact: { type: 'object' }, text: { type: 'string' } } },
+      { type: 'object', properties: { records: { type: 'array' } } },
+    ),
+    CAPS[2]!,
+  ];
+
+  it('wires a download into a parser whose artifact and text are both optional properties', () => {
+    const nodes = [node('http', 'core.http_request', { url: 'u' }), node('csv', 'core.parse_csv', {})];
+    expect(autoWireInput(nodes[1]!, nodes, [edge('http', 'csv')], real)).toEqual({
+      artifact: ref('nodes.http.output.artifact'),
+    });
+  });
+
+  it('does not wire an output that may be absent into a required input', () => {
+    const nodes = [node('json', 'core.parse_json', {}), node('map', 'core.map_fields', {})];
+    expect(autoWireInput(nodes[1]!, nodes, [edge('json', 'map')], real)).toEqual({});
+  });
+
+  it('drops a step reference from a For Each body when its step is no longer upstream', () => {
+    const each = {
+      ...node('each', 'core.for_each', {}),
+      data: {
+        ...node('each', 'core.for_each', {}).data,
+        config: { body: { input: { url: ref('nodes.csv.output.x'), n: ref('itemIndex') } } },
+      },
+    };
+    const next = reconcileBindings([node('csv', 'core.parse_csv', {}), each], [], real);
+    expect((next[1]!.data.config as { body: { input: unknown } }).body.input).toEqual({
+      n: ref('itemIndex'),
+    });
+    expect(reconcileBindings([node('csv', 'core.parse_csv', {}), each], [edge('csv', 'each')], real)[1]).toBe(
+      each,
+    );
+  });
+});

@@ -217,6 +217,24 @@ export const ITEM_SOURCES: BindingSource[] = [
 /** `url` is never bound automatically: two HTTP steps rarely want the same address. */
 const NEVER_AUTO = new Set(['url']);
 
+const ONE_OF_CONTENT = new Set(['artifact', 'text']);
+
+/**
+ * Steps that read a document (Parse CSV, Parse JSON) declare `artifact` and `text` as optional
+ * properties and require one of them at run time, which the JSON Schema cannot say. Treated as two
+ * alternatives, `artifact` first.
+ */
+function contentArms(schema: JsonSchema): JsonSchema[] | undefined {
+  if (armsOf(schema).length !== 1 || (Array.isArray(schema.required) && schema.required.length > 0))
+    return undefined;
+  const props = isRecord(schema.properties) ? schema.properties : {};
+  if (!('artifact' in props) || !('text' in props)) return undefined;
+  return [
+    { type: 'object', properties: { artifact: props.artifact }, required: ['artifact'] } as JsonSchema,
+    { type: 'object', properties: { text: props.text }, required: ['text'] } as JsonSchema,
+  ];
+}
+
 /**
  * Fill still-unbound required inputs of `node` from its upstream steps. A key is bound only when
  * exactly one output property has the same name (looking at the steps connected straight in first,
@@ -239,19 +257,25 @@ export function autoWireInput(
   const upstream = nodes.filter((n) => n.id !== START_ID && up.has(n.id));
   const paths = upstream.map((n) => ({
     id: n.id,
-    paths: new Set(outputPaths(capabilityFor(n, capabilities)?.outputSchema).map((p) => p.path)),
+    paths: new Map(
+      outputPaths(capabilityFor(n, capabilities)?.outputSchema).map((p) => [p.path, p.optional]),
+    ),
   }));
   const candidate = (key: string): string | undefined => {
     if (NEVER_AUTO.has(key)) return undefined;
     const want = key === 'items' ? 'records' : key;
     // The step(s) connected straight in come first (in a chain, the nearest one is meant); only when
     // none of them has the property is the whole upstream searched.
-    const direct = paths.filter((p) => directIds.has(p.id) && p.paths.has(want));
-    const hits = direct.length > 0 ? direct : paths.filter((p) => p.paths.has(want));
+    // An output that may be absent is not wired by guesswork (the server would warn about it), except the
+    // body of a download: `artifact` or `text` is what the step is for, and the note stays visible.
+    const usable = (p: { paths: Map<string, boolean> }) =>
+      p.paths.has(want) && (!p.paths.get(want) || ONE_OF_CONTENT.has(key));
+    const direct = paths.filter((p) => directIds.has(p.id) && usable(p));
+    const hits = direct.length > 0 ? direct : paths.filter(usable);
     return hits.length === 1 ? `nodes.${hits[0]!.id}.output.${want}` : undefined;
   };
   const template: Json = isRecord(current) ? current : {};
-  const arms = armsOf(cap.inputSchema);
+  const arms = contentArms(cap.inputSchema) ?? armsOf(cap.inputSchema);
   const needed = (arm: JsonSchema): string[] =>
     (Array.isArray(arm.required) ? (arm.required as string[]) : []).filter((k) => !(k in template));
 
@@ -335,11 +359,25 @@ export function reconcileBindings<N extends CanvasNodeLike>(
   let result = nodes;
   for (const n of nodes) {
     if (n.id === START_ID) continue;
-    const { value, changed } = dropStaleRefs(n.data.input, ancestorsOf(n.id, edges));
-    if (!changed) continue;
-    const dropped = { ...n, data: { ...n.data, input: value } } as N;
-    const rewired = autoWireInput(dropped, nodes, edges, capabilities);
-    const next = { ...dropped, data: { ...dropped.data, input: rewired } } as N;
+    const valid = ancestorsOf(n.id, edges);
+    const { value, changed } = dropStaleRefs(n.data.input, valid);
+    // A For Each body reads from the same upstream: its per-item input can hold step references too.
+    const body = isRecord(n.data.config?.body) ? n.data.config.body : undefined;
+    const bodyDrop = body ? dropStaleRefs(body.input, valid) : undefined;
+    if (!changed && !bodyDrop?.changed) continue;
+    let next = n;
+    if (changed) {
+      const dropped = { ...n, data: { ...n.data, input: value } } as N;
+      next = {
+        ...dropped,
+        data: { ...dropped.data, input: autoWireInput(dropped, nodes, edges, capabilities) },
+      } as N;
+    }
+    if (bodyDrop?.changed)
+      next = {
+        ...next,
+        data: { ...next.data, config: { ...next.data.config, body: { ...body, input: bodyDrop.value } } },
+      } as N;
     result = result.map((x) => (x.id === n.id ? next : x));
   }
   return result;

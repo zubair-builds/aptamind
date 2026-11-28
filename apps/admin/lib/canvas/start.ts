@@ -48,13 +48,17 @@ export function runInputSchema(
 ): Record<string, unknown> | undefined {
   const named = namedRows(rows);
   if (named.length === 0) return undefined;
+  // A name used twice counts once, as the last row says (the panel tells the user so).
+  const last = new Map<string, RunInputRow>();
+  for (const r of named) last.set(r.name, r);
+  const unique = [...last.values()];
   const properties: Record<string, unknown> = {};
-  for (const r of named)
+  for (const r of unique)
     properties[r.name] = {
       type: r.type,
       ...(r.description?.trim() ? { description: r.description.trim() } : {}),
     };
-  const required = [...new Set(named.filter((r) => r.required).map((r) => r.name))];
+  const required = [...new Set(unique.filter((r) => r.required).map((r) => r.name))];
   return { type: 'object', properties, ...(required.length > 0 ? { required } : {}) };
 }
 

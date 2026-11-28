@@ -480,6 +480,7 @@ workstreams:
           title: 'Input bindings, visible Start node, run input',
           status: in_progress,
           branch: feat/canvas-bindings,
+          pr: 45,
         }
       - { id: PR-4, title: 'Save & Run, Runs link, live node status', status: planned }
       - { id: PR-5, title: 'UX fixes (delete, layout, key/title, tokens)', status: planned }

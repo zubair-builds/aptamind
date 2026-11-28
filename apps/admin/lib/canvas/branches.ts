@@ -12,12 +12,10 @@ export function branchesOf(type: string, config: Record<string, unknown>): strin
   for (const c of Array.isArray(config.cases) ? config.cases : [])
     if (c && typeof c === 'object' && typeof (c as { branch?: unknown }).branch === 'string') {
       const b = (c as { branch: string }).branch;
-      if (b !== '' && !out.includes(b)) out.push(b);
+      if (!out.includes(b)) out.push(b);
     }
-  const d =
-    typeof config.defaultBranch === 'string' && config.defaultBranch !== ''
-      ? config.defaultBranch
-      : 'default';
+  // The same rule as the server lint: any string, else the runtime default.
+  const d = typeof config.defaultBranch === 'string' ? config.defaultBranch : 'default';
   if (!out.includes(d)) out.push(d);
   return out;
 }

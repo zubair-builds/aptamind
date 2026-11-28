@@ -131,12 +131,12 @@ describe('canvas end to end', () => {
 
   it('follows the branch of an If connection', async () => {
     const nodes = [
-      { id: 'start', data: startNodeData(caps, [{ name: 'tier', type: 'string', required: true }]) },
+      { id: 'start', data: startNodeData(caps, [{ name: 'rec', type: 'object', required: true }]) },
       step(
         'gate',
         'core.if',
         { conditions: [{ path: 'tier', op: 'eq', value: 'paid' }] },
-        { tier: { $ref: 'run.input.tier' } },
+        { value: { $ref: 'run.input.rec' } },
       ),
       step('yes', 'core.parse_json', {}, { text: '[]' }),
       step('no', 'core.parse_json', {}, { text: '[]' }),
@@ -153,5 +153,19 @@ describe('canvas end to end', () => {
     const res = await h.post('/api/workflows/validate', spec);
     const issues = (res.body as { issues: CanvasIssue[] }).issues;
     expect(issues.filter((i) => i.level === 'error')).toEqual([]);
+
+    // Run it: only the branch the If chose runs.
+    expect((await h.post('/api/workflows', spec)).status).toBe(201);
+    const started = await h.post(`/api/workflows/${spec.key}/runs`, { input: { rec: { tier: 'paid' } } });
+    const { runId } = started.body as { runId: string };
+    await h.waitRun(runId);
+    const detail = (await h.get(`/api/runs/${runId}`)).body as {
+      run: { state: string };
+      nodes: Array<{ nodeId: string; nodeRun?: { state: string } }>;
+    };
+    const state = Object.fromEntries(detail.nodes.map((n) => [n.nodeId, n.nodeRun?.state]));
+    expect(detail.run.state).toBe('COMPLETED');
+    expect(state.yes).toBe('COMPLETED');
+    expect(state.no).not.toBe('COMPLETED');
   });
 });

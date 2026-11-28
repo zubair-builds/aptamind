@@ -20,6 +20,13 @@ describe('run input', () => {
 
   it('has no schema without named rows, and omits an empty required list', () => {
     expect(runInputSchema(undefined)).toBeUndefined();
+    // A name used twice counts once, as the last row says: a later optional row is not required.
+    expect(
+      runInputSchema([
+        { name: 'a', type: 'string', required: true },
+        { name: 'a', type: 'number', required: false },
+      ]),
+    ).toEqual({ type: 'object', properties: { a: { type: 'number' } } });
     expect(runInputSchema([{ name: '', type: 'string', required: false }])).toBeUndefined();
     expect(runInputSchema([{ name: 'a', type: 'boolean', required: false }])).toEqual({
       type: 'object',
@@ -48,8 +55,10 @@ describe('branches', () => {
       branchesOf('core.switch', {
         cases: [{ branch: 'paid' }, { branch: 'free' }, { branch: 'paid' }, { branch: '' }],
       }),
-    ).toEqual(['paid', 'free', 'default']);
+    ).toEqual(['paid', 'free', '', 'default']);
     expect(branchesOf('core.switch', { cases: [], defaultBranch: 'other' })).toEqual(['other']);
+    // The same rule as the server lint: any string is a branch name.
+    expect(branchesOf('core.switch', { cases: [], defaultBranch: '' })).toEqual(['']);
     expect(branchesOf('core.filter', {})).toBeUndefined();
   });
 

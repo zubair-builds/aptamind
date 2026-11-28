@@ -116,6 +116,7 @@ const CAPS = [
       outputSchema: {
         type: 'object',
         properties: { records: { type: 'object' }, count: { type: 'number' } },
+        required: ['records', 'count'],
       },
     },
   ),
@@ -489,6 +490,15 @@ describe('WorkflowCanvas review fixes', () => {
     const banner = await screen.findAllByRole('alert');
     expect(banner.map((b) => b.textContent).join(' ')).toMatch(/registering|can't be used|fix the field/i);
     expect(calls.some((c) => c.url === '/api/workflows' && c.method === 'POST')).toBe(false);
+
+    // Export is refused the same way: no file is made.
+    const createUrl = vi.fn(() => 'blob:x');
+    vi.stubGlobal(
+      'URL',
+      Object.assign(URL, { createObjectURL: createUrl, revokeObjectURL: () => undefined }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Export spec' }));
+    expect(createUrl).not.toHaveBeenCalled();
 
     // Back to valid JSON: registering goes through.
     fireEvent.change(raw, { target: { value: '{"text":"a,b"}' } });
